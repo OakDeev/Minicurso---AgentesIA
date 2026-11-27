@@ -1,0 +1,260 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import test from 'node:test';
+
+const viewportWidths = [375, 768, 1440];
+const notice = 'O canal de compra ou contato ainda será definido.';
+const pageUrl = new URL('../client/index.html', import.meta.url).href;
+
+function openBrowser(profile) {
+  const browser = process.env.CHROME_PATH ?? [
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  ].find(existsSync) ?? 'chromium';
+
+  const processHandle = spawn(browser, [
+    '--headless', '--disable-gpu', '--no-first-run', '--disable-background-networking',
+    '--remote-debugging-pipe', `--user-data-dir=${profile}`, 'about:blank',
+  ], { stdio: ['ignore', 'ignore', process.env.PB01_TRACE ? 'inherit' : 'ignore', 'pipe', 'pipe'] });
+  const closed = once(processHandle, 'close');
+  void closed.catch(() => {});
+  const pending = new Map();
+  let nextId = 0;
+  let buffer = '';
+
+  processHandle.stdio[4].setEncoding('utf8').on('data', (chunk) => {
+    buffer += chunk;
+    let end;
+    while ((end = buffer.indexOf('\0')) >= 0) {
+      const message = JSON.parse(buffer.slice(0, end));
+      buffer = buffer.slice(end + 1);
+      if (process.env.PB01_TRACE && message.method?.startsWith('Page.')) console.error(message.method, message.params);
+      const request = pending.get(message.id);
+      if (!request) continue;
+      pending.delete(message.id);
+      if (message.error) request.reject(new Error(message.error.message));
+      else request.resolve(message.result);
+    }
+  }).on('error', () => {});
+
+  function send(method, params = {}, sessionId) {
+    return new Promise((resolve, reject) => {
+      const id = ++nextId;
+      const timeout = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`Sem resposta do navegador para ${method}.`));
+      }, 5000);
+      pending.set(id, {
+        resolve: (value) => { clearTimeout(timeout); resolve(value); },
+        reject: (error) => { clearTimeout(timeout); reject(error); },
+      });
+      const input = processHandle.stdio[3];
+      input.write(JSON.stringify({ id, method, params, sessionId }) + '\0', (error) => {
+        if (error && pending.has(id)) {
+          pending.get(id).reject(error);
+          pending.delete(id);
+        }
+      });
+    });
+  }
+
+  return { send, processHandle, closed };
+}
+
+function inspectPage() {
+  const content = [...document.querySelectorAll('main h1, main h2, main p, footer p')];
+  const luminance = (color) => {
+    const [r, g, b] = color.match(/[\d.]+/g).map((value) => {
+      const channel = Number(value) / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  return {
+    lang: document.documentElement.lang,
+    width: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+    controls: document.querySelectorAll('main a, main button, main form, main [tabindex]').length,
+    blocks: content.map((element) => {
+      const styles = getComputedStyle(element);
+      let background = element;
+      while (background && getComputedStyle(background).backgroundColor === 'rgba(0, 0, 0, 0)') {
+        background = background.parentElement;
+      }
+      const light = luminance(styles.color);
+      const dark = luminance(background ? getComputedStyle(background).backgroundColor : 'rgb(255, 255, 255)');
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const box = range.getBoundingClientRect();
+      let clipped = false;
+      for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
+        const { overflowX, overflowY } = getComputedStyle(ancestor);
+        const rect = ancestor.getBoundingClientRect();
+        clipped ||= (overflowX !== 'visible' && (box.left < rect.left || box.right > rect.right))
+          || (overflowY !== 'visible' && (box.top < rect.top || box.bottom > rect.bottom));
+      }
+      return {
+        text: element.innerText,
+        visible: element.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+        clipped,
+        left: box.left, right: box.right, top: box.top, bottom: box.bottom,
+        ratio: (Math.max(light, dark) + 0.05) / (Math.min(light, dark) + 0.05),
+        minimum: parseFloat(styles.fontSize) >= 24
+          || (parseFloat(styles.fontSize) >= 18.67 && Number(styles.fontWeight) >= 700) ? 3 : 4.5,
+      };
+    }),
+  };
+}
+
+test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () => {
+  const temp = await realpath(tmpdir());
+  const profile = await mkdtemp(join(temp, 'pb01-browser-'));
+  const { send, processHandle, closed } = openBrowser(profile);
+  try {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    const page = (method, params) => send(method, params, sessionId);
+    const evaluate = async (expression) => {
+      const { result, exceptionDetails } = await page('Runtime.evaluate', {
+        expression, awaitPromise: true, returnByValue: true,
+      });
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+      return result.value;
+    };
+    if (process.env.PB01_TRACE) {
+      await page('Page.enable');
+      console.error('Antes da navegação:', await evaluate('location.href'));
+    }
+    const navigation = await page('Page.navigate', { url: pageUrl });
+    assert.equal(navigation.errorText, undefined, 'A página inicial precisa abrir.');
+
+    for (const width of viewportWidths) {
+      await page('Emulation.setDeviceMetricsOverride', {
+        width, height: 900, deviceScaleFactor: 1, mobile: width === 375,
+      });
+      if (process.env.PB01_TRACE) console.error('Estado inicial:', await evaluate('[location.href, document.readyState, document.title]'));
+      const result = await evaluate(`(async () => {
+        if (document.readyState !== 'complete') {
+          await new Promise(resolve => window.addEventListener('load', resolve, {once: true}));
+        }
+        return (${inspectPage.toString()})();
+      })()`);
+      const products = await evaluate(`(() => {
+        const section = document.querySelector('#produtos');
+        return section && { notice: section.innerText, cards: [...section.querySelectorAll('li')].map(card => {
+          const image = card.querySelector('img');
+          const box = card.getBoundingClientRect();
+          return { name: card.querySelector('h3')?.innerText, description: card.querySelector('p')?.innerText,
+            alt: image?.alt, loaded: image?.complete && image.naturalWidth > 0,
+            width: image?.getAttribute('width'), height: image?.getAttribute('height'),
+            left: box.left, right: box.right };
+        }) };
+      })()`);
+      assert.ok(products, 'Product section must exist');
+      assert.match(products.notice, /ilustrativ/i);
+      assert.ok(products.cards.length >= 2, 'At least two products');
+      for (const card of products.cards) {
+        assert.ok(card.name && card.description && card.alt && card.loaded && card.width && card.height,
+          'Each product has a name, description and loaded accessible image');
+        assert.ok(card.left >= 0 && card.right <= width, 'Card fits viewport');
+      }
+      const contact = await evaluate(`(() => {
+        const section = document.querySelector('#contato');
+        const footer = document.querySelector('body > footer');
+        return {
+          heading: section?.querySelector('h2')?.innerText,
+          notice: section?.innerText,
+          footer: footer?.innerText,
+          controls: (section?.querySelectorAll('a, button, form, [tabindex]').length ?? 0)
+            + (footer?.querySelectorAll('a, button, form, [tabindex]').length ?? 0),
+        };
+      })()`);
+      assert.ok(contact.heading, 'A área de contato deve ter um título.');
+      assert.ok(contact.notice.includes(notice), 'A área de contato deve informar a situação do canal.');
+      assert.match(contact.footer ?? '', /Loja Exemplo/);
+      assert.match(contact.footer ?? '', /provisóri/i);
+      assert.equal(contact.controls, 0, 'Não deve haver controles de contato fictícios.');
+      assert.equal(result.lang, 'pt-BR');
+      assert.ok(result.width <= width && result.width >= width - 20, 'Viewport width allows for a vertical scrollbar');
+      assert.equal(result.scrollWidth, result.width, 'A página não deve rolar horizontalmente.');
+      assert.equal(result.controls, 0, 'A chamada provisória não deve oferecer controles.');
+      assert.ok(result.blocks.some(({ text }) => text === 'Loja Exemplo'));
+      assert.ok(result.blocks.some(({ text }) => /marca e proposta provisórias/i.test(text)));
+      assert.ok(result.blocks.some(({ text }) => text === notice));
+      for (const [index, block] of result.blocks.entries()) {
+        const { text, visible, clipped, left, right, top, bottom, ratio, minimum } = block;
+        assert.ok(visible && text.trim() && right > left && bottom > top, `Texto visível em ${width}px: ${text}`);
+        assert.ok(!clipped && left >= 0 && right <= width && top >= 0, `Texto sem corte em ${width}px: ${text}`);
+        for (const other of result.blocks.slice(0, index)) {
+          assert.ok(right <= other.left || left >= other.right || bottom <= other.top || top >= other.bottom,
+            `Texto sem sobreposição em ${width}px: ${text}`);
+        }
+        assert.ok(ratio >= minimum, `Contraste de ${ratio.toFixed(2)}:1 em ${width}px: ${text}`);
+      }
+      const { nodes } = await page('Accessibility.getFullAXTree');
+      assert.ok(nodes.some(({ role }) => role?.value === 'main'));
+      assert.ok(nodes.some(({ role, ignored }) => !ignored && role?.value === 'contentinfo'), 'O rodapé deve estar acessível.');
+      const headings = nodes.filter(({ role, ignored }) => !ignored && role?.value === 'heading');
+      assert.deepEqual(headings.slice(0, 2).map(({ properties }) => properties.find(({ name }) => name === 'level')?.value?.value), [1, 2]);
+      const callout = headings[1].name?.value;
+      assert.equal(callout, 'Como comprar ou falar com a loja');
+      const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+      function readText(node) {
+        if (node.role?.value === 'StaticText') return [node.name?.value];
+        return (node.childIds ?? []).flatMap((id) => readText(byId.get(id)));
+      }
+      const visibleText = readText(nodes.find(({ role }) => role?.value === 'main'));
+      const contactRegion = nodes.find(({ role, name, ignored }) => !ignored && role?.value === 'region' && name?.value === contact.heading);
+      const footerNode = nodes.find(({ role, ignored }) => !ignored && role?.value === 'contentinfo');
+      assert.ok(contactRegion, 'A área de contato deve estar acessível com seu título.');
+      const contactHeading = headings.find(({ name }) => name?.value === contact.heading);
+      assert.equal(contactHeading?.properties.find(({ name }) => name === 'level')?.value?.value, 2,
+        'O título de contato deve manter o segundo nível na hierarquia.');
+      assert.ok(readText(contactRegion).includes(notice), 'O aviso de contato deve estar acessível.');
+      const footerText = readText(footerNode).join(' ');
+      assert.match(footerText, /Loja Exemplo/);
+      assert.match(footerText, /provisóri/i);
+      const allText = readText(nodes.find(({ role }) => role?.value === 'RootWebArea'));
+      assert.ok(allText.lastIndexOf(notice) < allText.findIndex((text) => text.includes('Loja Exemplo') && allText.indexOf(text) > 0),
+        'O rodapé deve vir após o contato na ordem de leitura.');
+      const titleIndex = visibleText.indexOf(headings[0].name?.value);
+      const calloutIndex = visibleText.indexOf(callout);
+      const provisionalIndex = visibleText.findIndex((text) => /marca e proposta provisórias/i.test(text));
+      assert.ok(titleIndex >= 0 && provisionalIndex > titleIndex + 1 && calloutIndex > provisionalIndex,
+        'O texto de apoio deve ser lido entre o título e o aviso de conteúdo provisório.');
+      assert.equal(visibleText[calloutIndex + 1], notice);
+
+      if (process.env.PB01_SCREENSHOTS) {
+        const { data } = await page('Page.captureScreenshot', { format: 'png' });
+        await writeFile(join(process.env.PB01_SCREENSHOTS, `pb01-${width}.png`), Buffer.from(data, 'base64'));
+      }
+    }
+
+    const callout = await evaluate(`(() => {
+      const box = document.querySelector('main h2').getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    })()`);
+    const pageState = '[location.href, document.body.innerText]';
+    const beforeClick = await evaluate(pageState);
+    const { targetInfos } = await send('Target.getTargets');
+    await page('Input.dispatchMouseEvent', { type: 'mousePressed', ...callout, button: 'left', clickCount: 1 });
+    await page('Input.dispatchMouseEvent', { type: 'mouseReleased', ...callout, button: 'left', clickCount: 1 });
+    assert.deepEqual(await evaluate(pageState), beforeClick, 'Clicar na chamada não altera a página.');
+    assert.equal((await send('Target.getTargets')).targetInfos.length, targetInfos.length,
+      'Clicar na chamada não abre outra página.');
+    await page('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    assert.equal(await evaluate('document.activeElement.tagName'), 'BODY');
+  } finally {
+    processHandle.kill();
+    await closed.catch(() => {});
+    const resolved = await realpath(profile);
+    if (dirname(resolved) === temp && basename(resolved).startsWith('pb01-browser-')) {
+      await rm(resolved, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }
+});
