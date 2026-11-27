@@ -157,6 +157,8 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
       })()`);
       assert.ok(products, 'Product section must exist');
       assert.match(products.notice, /ilustrativ/i);
+      assert.match(products.notice, /Uma seleção para conhecer/i);
+      assert.ok(products.notice.includes('Esta seleção é ilustrativa. Os produtos não estão disponíveis para compra.'));
       assert.ok(products.cards.length >= 2, 'At least two products');
       for (const card of products.cards) {
         assert.ok(card.name && card.description && card.alt && card.loaded && card.width && card.height,
