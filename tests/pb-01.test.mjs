@@ -150,8 +150,18 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
         return { brand: header?.innerText, label: nav?.getAttribute('aria-label'),
           links: [...(nav?.querySelectorAll('a') ?? [])].map(a => {
             const box = a.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(a);
+            const textBox = range.getBoundingClientRect();
+            let clipped = false;
+            for (let parent = a.parentElement; parent; parent = parent.parentElement) {
+              const style = getComputedStyle(parent);
+              const rect = parent.getBoundingClientRect();
+              clipped ||= (style.overflowX !== 'visible' && (textBox.left < rect.left || textBox.right > rect.right))
+                || (style.overflowY !== 'visible' && (textBox.top < rect.top || textBox.bottom > rect.bottom));
+            }
             return { text: a.innerText, href: a.hash, visible: a.checkVisibility(),
-              left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+              left: box.left, right: box.right, top: box.top, bottom: box.bottom, clipped };
           }) };
       })()`);
       assert.match(navigation.brand ?? '', /Loja Exemplo/);
@@ -160,9 +170,13 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
       assert.deepEqual(navigation.links.map(({ text, href }) => [text, href]), [
         ['Início', '#inicio'], ['Produtos', '#produtos'], ['Sobre', '#sobre'], ['Contato', '#contato'],
       ]);
-      for (const link of navigation.links) {
-        assert.ok(link.visible && link.left >= 0 && link.right <= width && link.bottom > link.top,
+      for (const [index, link] of navigation.links.entries()) {
+        assert.ok(link.visible && !link.clipped && link.left >= 0 && link.right <= width && link.bottom > link.top,
           `Link visível e sem corte em ${width}px: ${link.text}`);
+        for (const other of navigation.links.slice(0, index)) {
+          assert.ok(link.right <= other.left || link.left >= other.right || link.bottom <= other.top || link.top >= other.bottom,
+            `Links sem sobreposição: ${link.text} e ${other.text}.`);
+        }
       }
       const products = await evaluate(`(() => {
         const section = document.querySelector('#produtos');
@@ -284,19 +298,38 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
         const focus = await evaluate(`(() => {
           const element = document.activeElement;
           const style = getComputedStyle(element);
-          return { text: element.innerText, outline: parseFloat(style.outlineWidth), style: style.outlineStyle };
+          let parent = element;
+          while (parent && getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') parent = parent.parentElement;
+          const luminance = color => {
+            const channels = color.match(/[\\d.]+/g).map(Number);
+            if (channels.length > 3 && channels[3] < 1) return null;
+            const rgb = channels.slice(0, 3).map(value => {
+              const c = value / 255;
+              return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+          };
+          const foreground = luminance(style.outlineColor);
+          const background = luminance(getComputedStyle(parent).backgroundColor);
+          const contrast = foreground === null ? 0 : (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+          return { text: element.innerText, outline: parseFloat(style.outlineWidth), style: style.outlineStyle, contrast };
         })()`);
         assert.equal(focus.text, text);
-        assert.ok(focus.outline > 0 && focus.style !== 'none', `Foco visível em ${text}.`);
+        assert.ok(focus.outline > 0 && focus.style !== 'none' && focus.contrast >= 3, `Foco visível em ${text}.`);
         await page('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
         await page('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
         const destination = await evaluate(`(() => {
           const target = document.querySelector(${JSON.stringify(href)});
           const box = target?.getBoundingClientRect();
-          return { hash: location.hash, visible: !!box && box.bottom > 0 && box.top < innerHeight };
+          return { hash: location.hash, visible: !!box && box.bottom > 0 && box.top < innerHeight,
+            heading: target?.querySelector('h1, h2')?.innerText };
         })()`);
         assert.equal(destination.hash, href, `Destino de ${text}.`);
         assert.ok(destination.visible, `Seção de ${text} visível após Enter.`);
+        assert.equal(destination.heading, {
+          'Início': 'Produtos para o dia a dia', 'Produtos': 'Produtos de exemplo',
+          'Sobre': 'Sobre a loja', 'Contato': 'Contato',
+        }[text], `Conteúdo da seção de ${text}.`);
       }
       await evaluate('window.scrollTo(0, 0)');
     }
