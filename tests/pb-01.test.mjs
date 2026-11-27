@@ -181,6 +181,13 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
       assert.match(contact.footer ?? '', /Loja Exemplo/);
       assert.match(contact.footer ?? '', /provisóri/i);
       assert.equal(contact.controls, 0, 'Não deve haver controles de contato fictícios.');
+      const about = await evaluate(`(() => {
+        const section = document.querySelector('#sobre');
+        return section && { heading: section.querySelector('h2')?.innerText, text: section.innerText };
+      })()`);
+      assert.ok(about?.heading, 'A seção institucional deve ter um título.');
+      assert.match(about.text, /provisóri/i, 'O conteúdo institucional deve ser identificado como provisório.');
+      assert.ok(about.text.length > about.heading.length + 25, 'A seção deve apresentar informações sobre a loja.');
       assert.equal(result.lang, 'pt-BR');
       assert.ok(result.width <= width && result.width >= width - 20, 'Viewport width allows for a vertical scrollbar');
       assert.equal(result.scrollWidth, result.width, 'A página não deve rolar horizontalmente.');
@@ -212,6 +219,8 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
       }
       const visibleText = readText(nodes.find(({ role }) => role?.value === 'main'));
       const contactRegion = nodes.find(({ role, name, ignored }) => !ignored && role?.value === 'region' && name?.value === contact.heading);
+      assert.ok(nodes.some(({ role, name, ignored }) => !ignored && role?.value === 'region' && name?.value === about.heading),
+        'A seção institucional deve estar acessível com seu título.');
       const footerNode = nodes.find(({ role, ignored }) => !ignored && role?.value === 'contentinfo');
       assert.ok(contactRegion, 'A área de contato deve estar acessível com seu título.');
       const contactHeading = headings.find(({ name }) => name?.value === contact.heading);
