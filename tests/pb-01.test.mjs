@@ -144,6 +144,26 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
         }
         return (${inspectPage.toString()})();
       })()`);
+      const navigation = await evaluate(`(() => {
+        const header = document.querySelector('body > header');
+        const nav = header?.querySelector('nav');
+        return { brand: header?.innerText, label: nav?.getAttribute('aria-label'),
+          links: [...(nav?.querySelectorAll('a') ?? [])].map(a => {
+            const box = a.getBoundingClientRect();
+            return { text: a.innerText, href: a.hash, visible: a.checkVisibility(),
+              left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+          }) };
+      })()`);
+      assert.match(navigation.brand ?? '', /Loja Exemplo/);
+      assert.match(navigation.brand ?? '', /provisóri/i);
+      assert.ok(navigation.label, 'A navegação deve ter um nome acessível.');
+      assert.deepEqual(navigation.links.map(({ text, href }) => [text, href]), [
+        ['Início', '#inicio'], ['Produtos', '#produtos'], ['Sobre', '#sobre'], ['Contato', '#contato'],
+      ]);
+      for (const link of navigation.links) {
+        assert.ok(link.visible && link.left >= 0 && link.right <= width && link.bottom > link.top,
+          `Link visível e sem corte em ${width}px: ${link.text}`);
+      }
       const products = await evaluate(`(() => {
         const section = document.querySelector('#produtos');
         return section && { notice: section.innerText, cards: [...section.querySelectorAll('li')].map(card => {
@@ -207,6 +227,11 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
         assert.ok(ratio >= minimum, `Contraste de ${ratio.toFixed(2)}:1 em ${width}px: ${text}`);
       }
       const { nodes } = await page('Accessibility.getFullAXTree');
+      assert.ok(nodes.some(({ role, name, ignored }) => !ignored && role?.value === 'navigation' && name?.value === navigation.label));
+      for (const { text } of navigation.links) {
+        assert.ok(nodes.some(({ role, name, ignored }) => !ignored && role?.value === 'link' && name?.value === text),
+          `Link acessível: ${text}`);
+      }
       assert.ok(nodes.some(({ role }) => role?.value === 'main'));
       assert.ok(nodes.some(({ role, ignored }) => !ignored && role?.value === 'contentinfo'), 'O rodapé deve estar acessível.');
       const headings = nodes.filter(({ role, ignored }) => !ignored && role?.value === 'heading');
@@ -235,7 +260,7 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
       assert.match(footerText, /Loja Exemplo/);
       assert.match(footerText, /provisóri/i);
       const allText = readText(nodes.find(({ role }) => role?.value === 'RootWebArea'));
-      assert.ok(allText.lastIndexOf(notice) < allText.findIndex((text) => text.includes('Loja Exemplo') && allText.indexOf(text) > 0),
+      assert.ok(allText.lastIndexOf(notice) < allText.findLastIndex((text) => text.includes('Loja Exemplo')),
         'O rodapé deve vir após o contato na ordem de leitura.');
       const titleIndex = visibleText.indexOf(headings[0].name?.value);
       const calloutIndex = visibleText.indexOf(callout);
@@ -248,6 +273,32 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
         const { data } = await page('Page.captureScreenshot', { format: 'png' });
         await writeFile(join(process.env.PB01_SCREENSHOTS, `pb01-${width}.png`), Buffer.from(data, 'base64'));
       }
+      await evaluate("document.body.setAttribute('tabindex', '-1'); document.body.focus(); document.body.removeAttribute('tabindex')");
+      for (const { text } of navigation.links) {
+        await page('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+        await page('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+        assert.equal(await evaluate('document.activeElement.innerText'), text, `Tab alcança ${text}.`);
+      }
+      for (const { text, href } of navigation.links) {
+        await evaluate(`document.querySelector(${JSON.stringify(`a[href="${href}"]`)}).focus()`);
+        const focus = await evaluate(`(() => {
+          const element = document.activeElement;
+          const style = getComputedStyle(element);
+          return { text: element.innerText, outline: parseFloat(style.outlineWidth), style: style.outlineStyle };
+        })()`);
+        assert.equal(focus.text, text);
+        assert.ok(focus.outline > 0 && focus.style !== 'none', `Foco visível em ${text}.`);
+        await page('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        await page('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        const destination = await evaluate(`(() => {
+          const target = document.querySelector(${JSON.stringify(href)});
+          const box = target?.getBoundingClientRect();
+          return { hash: location.hash, visible: !!box && box.bottom > 0 && box.top < innerHeight };
+        })()`);
+        assert.equal(destination.hash, href, `Destino de ${text}.`);
+        assert.ok(destination.visible, `Seção de ${text} visível após Enter.`);
+      }
+      await evaluate('window.scrollTo(0, 0)');
     }
 
     const callout = await evaluate(`(() => {
@@ -263,7 +314,8 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
     assert.equal((await send('Target.getTargets')).targetInfos.length, targetInfos.length,
       'Clicar na chamada não abre outra página.');
     await page('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
-    assert.equal(await evaluate('document.activeElement.tagName'), 'BODY');
+    assert.notEqual(await evaluate('document.activeElement.closest(".next-step") !== null'), true,
+      'A chamada provisória não recebe foco pelo teclado.');
   } finally {
     processHandle.kill();
     await closed.catch(() => {});

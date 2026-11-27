@@ -12,6 +12,44 @@ body {
   font: 1rem / 1.6 system-ui, sans-serif;
 }
 
+.site-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 2rem;
+  inline-size: min(100%, 77rem);
+  margin-inline: auto;
+  padding: 1.25rem clamp(1.25rem, 5vw, 4.5rem) 0;
+}
+
+.header-brand {
+  margin: 0;
+  font-weight: 700;
+}
+
+.header-brand span {
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.site-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
+
+.site-header a {
+  color: #232722;
+  text-decoration-thickness: 0.08em;
+  text-underline-offset: 0.2em;
+}
+
+.site-header a:focus-visible {
+  outline: 3px solid #232722;
+  outline-offset: 3px;
+}
+
 main {
   inline-size: min(100%, 77rem);
   margin-inline: auto;
