@@ -36,13 +36,17 @@ export function createStoreServer({ databasePath, origin, secure = false, now = 
     response.setHeader('X-Content-Type-Options', 'nosniff');
     try {
       const path = new URL(request.url, 'http://localhost').pathname;
-      if (path === '/api/products') {
+      const productDetail = /^\/api\/products\/([^/]+)$/u.exec(path);
+      if (path === '/api/products' || productDetail) {
         response.setHeader('Cache-Control', 'no-store');
         if (request.method !== 'GET') {
           response.setHeader('Allow', 'GET');
           return apiError(response, 405, ['method_not_allowed', 'Método não permitido.']);
         }
-        return apiJson(response, 200, store.listActiveProducts());
+        if (!productDetail) return apiJson(response, 200, store.listActiveProducts());
+        const product = store.getActiveProduct(productDetail[1]);
+        if (!product) return apiError(response, 404, ['product_not_found', 'Produto não encontrado.']);
+        return apiJson(response, 200, product);
       } else if (path.startsWith('/api/')) {
         await handleAdmin(request, response, path);
       } else {

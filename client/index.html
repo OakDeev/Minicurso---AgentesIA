@@ -52,6 +52,25 @@
     <footer class="site-footer">
       <p>Loja Exemplo <span>— marca provisória</span></p>
     </footer>
+    <dialog class="product-detail" id="detalhe-produto" aria-labelledby="titulo-detalhe">
+      <header class="product-detail-header">
+        <h2 id="titulo-detalhe">Detalhes do produto</h2>
+        <button class="product-detail-button" id="fechar-detalhe" type="button" autofocus>Fechar</button>
+      </header>
+      <p class="product-status" id="status-detalhe" role="status"></p>
+      <button class="product-detail-button" id="recarregar-detalhe" type="button" hidden>Tentar novamente</button>
+      <article id="conteudo-detalhe" tabindex="0" aria-labelledby="nome-detalhe" hidden>
+        <h3 id="nome-detalhe"></h3>
+        <p class="product-origin">Produto próprio</p>
+        <img id="imagem-detalhe" alt="" hidden>
+        <p class="product-price" id="preco-detalhe" hidden></p>
+        <p class="product-detail-text" id="descricao-detalhe"></p>
+        <section id="secao-caracteristicas" aria-labelledby="titulo-caracteristicas" hidden>
+          <h4 id="titulo-caracteristicas">Características</h4>
+          <p class="product-detail-text" id="caracteristicas-detalhe"></p>
+        </section>
+      </article>
+    </dialog>
     <script src="js/produtos.js"></script>
   </body>
 </html>

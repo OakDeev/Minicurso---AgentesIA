@@ -115,6 +115,9 @@ export function openAdminStore(path = defaultDatabasePath) {
   const activeProducts = db.prepare(`
     SELECT ${productColumns} FROM products WHERE origin = 'proprio' AND status = 'ativo' ORDER BY created_at DESC, rowid DESC
   `);
+  const findActiveProduct = db.prepare(`
+    SELECT ${productColumns} FROM products WHERE id = ? AND origin = 'proprio' AND status = 'ativo'
+  `);
   const editProduct = db.prepare(`
     UPDATE products SET name = ?, description = ?, price_cents = ?, image_url = ?, image_alt = ?, features = ?, status = ?, updated_at = ?
     WHERE id = ? AND origin = 'proprio'
@@ -205,6 +208,10 @@ export function openAdminStore(path = defaultDatabasePath) {
 
     listActiveProducts() {
       return activeProducts.all();
+    },
+
+    getActiveProduct(id) {
+      return findActiveProduct.get(id);
     },
 
     updateProduct(token, now, id, changes) {

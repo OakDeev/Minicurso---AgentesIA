@@ -219,6 +219,94 @@ main {
   outline-offset: 3px;
 }
 
+.product-detail-button {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #00482f;
+  border-radius: 0.25rem;
+  background: #fff;
+  color: #00482f;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.product-content .product-detail-button {
+  margin-block-start: 1rem;
+}
+
+.product-detail-button:focus-visible,
+.product-detail article:focus-visible {
+  outline: 3px solid #00482f;
+  outline-offset: 3px;
+}
+
+.product-detail {
+  box-sizing: border-box;
+  inline-size: min(42rem, calc(100% - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  padding: clamp(1rem, 3vw, 1.75rem);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  border: 1px solid #d8d9da;
+  border-radius: 0.75rem;
+  background: #fff;
+  color: #232722;
+}
+
+.product-detail[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.product-detail::backdrop {
+  background: rgb(17 34 26 / 65%);
+}
+
+.product-detail-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  inline-size: 100%;
+  margin-block-end: 1rem;
+}
+
+.product-detail h2 {
+  margin: 0;
+  font-size: clamp(1.125rem, 3vw, 1.5rem);
+  line-height: 1.25;
+}
+
+.product-detail article {
+  min-block-size: 0;
+  inline-size: 100%;
+  padding: 0.25rem 0.5rem 0.25rem 0.25rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.product-detail article :where(h3, h4, p) {
+  margin-block: 0 0.75rem;
+}
+
+.product-detail img:not([hidden]) {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: 18rem;
+  margin-block-end: 0.75rem;
+  border-radius: 0.25rem;
+}
+
+.product-detail :is(.product-origin, .product-price) {
+  font-weight: 700;
+}
+
+.product-detail-text {
+  white-space: pre-wrap;
+}
+
 .contact {
   padding-block: clamp(2rem, 5vw, 3.5rem);
   border-block-start: 1px solid #bcb9af;
