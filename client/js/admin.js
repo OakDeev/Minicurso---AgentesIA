@@ -44,6 +44,7 @@ let listedProducts = [];
 let pendingDeactivation = null;
 
 function showSession(authenticated) {
+  if (!authenticated && deactivateDialog.open) deactivateDialog.close();
   form.hidden = authenticated;
   panel.hidden = !authenticated;
 }
@@ -133,7 +134,6 @@ async function updateAvailability(product, status, button) {
       body: JSON.stringify({ status }),
     });
     if (response.status === 401) {
-      if (deactivating) deactivateDialog.close();
       requireSession('Entre novamente para alterar a disponibilidade.');
       return;
     }
@@ -259,12 +259,12 @@ function fillProductForm(product) {
   productFields.invalid_image_url.value = imageUrl ?? '';
   productFields.invalid_image_alt.value = imageAlt ?? '';
   productFields.invalid_features.value = features ?? '';
+  editing = { id: product.id, fields: productFormValues() };
 }
 
 function openProductForm(product = null) {
   if (busy) return;
   resetProductForm();
-  editing = product;
   if (product) fillProductForm(product);
   productTitle.textContent = product ? 'Editar produto próprio' : 'Cadastrar produto próprio';
   cancelProduct.textContent = product ? 'Cancelar edição' : 'Voltar à lista';
@@ -292,6 +292,14 @@ function toPriceCents(value) {
   return Number(reais + centavos.padEnd(2, '0'));
 }
 
+function productFormValues() {
+  const { name, description, price, imageUrl, imageAlt, features } = Object.fromEntries(new FormData(productForm));
+  return {
+    name, description, priceCents: toPriceCents(price),
+    imageUrl: imageUrl || null, imageAlt: imageAlt || null, features: features || null,
+  };
+}
+
 function showProductError(code, message) {
   if (Object.hasOwn(productFields, code)) productFields[code].setAttribute('aria-invalid', 'true');
   productError.textContent = message;
@@ -303,15 +311,15 @@ productForm.addEventListener('submit', (event) => {
   void withFeedback('Salvando produto…', saveProduct, async () => {
     const fields = Object.values(productFields);
     for (const field of fields) field.removeAttribute('aria-invalid');
-    const { name, description, price, imageUrl, imageAlt, features } = Object.fromEntries(new FormData(productForm));
-    const priceCents = toPriceCents(price);
-    if (priceCents !== null && !Number.isSafeInteger(priceCents)) {
+    const data = productFormValues();
+    if (data.priceCents !== null && !Number.isSafeInteger(data.priceCents)) {
       showProductError('invalid_price', 'Informe um preço não negativo em reais, com até duas casas decimais.');
       return;
     }
 
-    const data = { name, description, priceCents, imageUrl: imageUrl || null, imageAlt: imageAlt || null, features: features || null };
-    const changes = editing ? Object.fromEntries(Object.entries(data).filter(([key, value]) => value !== editing[key])) : data;
+    const changes = editing
+      ? Object.fromEntries(Object.entries(data).filter(([key, value]) => value !== editing.fields[key]))
+      : data;
     if (!Object.keys(changes).length) return 'Nenhuma alteração para salvar.';
 
     for (const field of fields) field.readOnly = true;
@@ -327,8 +335,7 @@ productForm.addEventListener('submit', (event) => {
         return 'Produto cadastrado com sucesso.';
       }
       if (response.status === 200) {
-        editing = await response.json();
-        fillProductForm(editing);
+        fillProductForm(await response.json());
         return 'Produto atualizado com sucesso.';
       }
       if (response.status === 401) {
