@@ -24,6 +24,7 @@
           <h1 id="hero-title">Produtos para o dia a dia</h1>
           <p class="hero-description">Nossa proposta é reunir em um só lugar produtos úteis para a rotina, para facilitar suas escolhas.</p>
           <p class="provisional">Marca e proposta provisórias.</p>
+          <a class="hero-link" href="#produtos">Conheça os produtos</a>
         </div>
         <div class="next-step">
           <h2>Como comprar ou falar com a loja</h2>
@@ -32,15 +33,15 @@
       </section>
       <section class="products" id="produtos" aria-labelledby="products-title">
         <div class="products-heading">
-          <p class="eyebrow">Uma seleção para conhecer</p>
-          <h2 id="products-title">Produtos de exemplo</h2>
-          <p>Esta seleção é ilustrativa. Os produtos não estão disponíveis para compra.</p>
+          <h2 id="products-title" tabindex="-1">Produtos</h2>
         </div>
-        <ul class="product-grid" id="lista-produtos"></ul>
+        <p class="product-status" id="status-produtos" role="status">Carregando produtos…</p>
+        <button class="product-retry" id="recarregar-produtos" type="button" hidden>Tentar novamente</button>
+        <ul class="product-grid" id="lista-produtos" role="list"></ul>
       </section>
       <section class="contact" id="sobre" aria-labelledby="about-title">
         <h2 id="about-title">Sobre a loja</h2>
-        <p>Nossa proposta é apresentar uma seleção ilustrativa de produtos para o dia a dia, reunidos para facilitar suas escolhas.</p>
+        <p>Nossa proposta é reunir produtos úteis para o dia a dia e facilitar suas escolhas.</p>
         <p>Estas informações sobre a loja são provisórias.</p>
       </section>
       <section class="contact" id="contato" aria-labelledby="contact-title">
@@ -51,7 +52,6 @@
     <footer class="site-footer">
       <p>Loja Exemplo <span>— marca provisória</span></p>
     </footer>
-    <script src="data/produtos.js"></script>
     <script src="js/produtos.js"></script>
   </body>
 </html>

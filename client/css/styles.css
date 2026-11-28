@@ -93,6 +93,19 @@ main {
   font-size: 0.9375rem;
 }
 
+.hero-link {
+  display: inline-block;
+  margin-block-start: 1.25rem;
+  color: #232722;
+  font-weight: 700;
+  text-underline-offset: 0.2em;
+}
+
+.hero-link:focus-visible {
+  outline: 3px solid #232722;
+  outline-offset: 3px;
+}
+
 .next-step {
   padding: clamp(1.25rem, 3vw, 2rem);
   background: #e7e3d8;
@@ -127,22 +140,8 @@ main {
   margin: 0;
 }
 
-.products-heading .eyebrow {
-  margin-block-end: 0.75rem;
-  color: #50564d;
-  font-size: 0.875rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
 .products-heading h2 {
   font: 400 clamp(2rem, 4vw, 3.25rem) / 1.1 Georgia, serif;
-}
-
-.products-heading h2 + p {
-  margin-block-start: 1rem;
-  color: #434a40;
 }
 
 .product-grid {
@@ -179,6 +178,45 @@ main {
 .product-content p {
   margin-block-start: 0.6rem;
   color: #434a40;
+}
+
+.product-grid:empty {
+  display: none;
+}
+
+.product-content .product-origin {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.product-content .product-price {
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.product-status {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.product-status:not(:empty) {
+  margin-block-end: 1rem;
+}
+
+.product-retry {
+  padding: 0.625rem 1rem;
+  border: 1px solid #00482f;
+  border-radius: 0.25rem;
+  background: #00482f;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.product-retry:focus-visible {
+  outline: 3px solid #00482f;
+  outline-offset: 3px;
 }
 
 .contact {

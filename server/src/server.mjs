@@ -9,7 +9,6 @@ const staticFiles = new Map([
   ['/admin.html', 'text/html; charset=utf-8'],
   ['/css/styles.css', 'text/css; charset=utf-8'],
   ['/css/admin.css', 'text/css; charset=utf-8'],
-  ['/data/produtos.js', 'text/javascript; charset=utf-8'],
   ['/js/produtos.js', 'text/javascript; charset=utf-8'],
   ['/js/admin.js', 'text/javascript; charset=utf-8'],
   ['/images/bolsa.svg', 'image/svg+xml'],

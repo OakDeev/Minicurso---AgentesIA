@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createStoreServer } from '../server/src/server.mjs';
 import { openBrowser } from './support/chromium.mjs';
 
 const viewportWidths = [375, 768, 1440];
 const notice = 'O canal de compra ou contato ainda será definido.';
-const pageUrl = new URL('../client/index.html', import.meta.url).href;
+const emptyCatalog = 'Nenhum produto disponível no momento.';
 
 function inspectPage() {
   const content = [...document.querySelectorAll('main h1, main h2, main p, footer p')];
@@ -22,7 +25,7 @@ function inspectPage() {
     lang: document.documentElement.lang,
     width: document.documentElement.clientWidth,
     scrollWidth: document.documentElement.scrollWidth,
-    controls: document.querySelectorAll('main a, main button, main form, main [tabindex]').length,
+    calloutControls: document.querySelectorAll('.next-step :is(a, button, form, [tabindex])').length,
     blocks: content.map((element) => {
       const styles = getComputedStyle(element);
       let background = element;
@@ -57,8 +60,12 @@ function inspectPage() {
 test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () => {
   const temp = await realpath(tmpdir());
   const profile = await mkdtemp(join(temp, 'pb01-browser-'));
+  const server = createStoreServer({ databasePath: join(profile, 'test.sqlite') });
   const { send, processHandle, closed } = openBrowser(profile);
   try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const pageUrl = `http://127.0.0.1:${server.address().port}/`;
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const page = (method, params) => send(method, params, sessionId);
@@ -75,6 +82,12 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
     }
     const navigation = await page('Page.navigate', { url: pageUrl });
     assert.equal(navigation.errorText, undefined, 'A página inicial precisa abrir.');
+    let catalogStatus;
+    for (let attempt = 0; attempt < 100 && catalogStatus !== emptyCatalog; attempt++) {
+      catalogStatus = await evaluate('document.querySelector("#produtos [role=status]")?.textContent');
+      if (catalogStatus !== emptyCatalog) await delay(25);
+    }
+    assert.equal(catalogStatus, emptyCatalog);
 
     for (const width of viewportWidths) {
       await page('Emulation.setDeviceMetricsOverride', {
@@ -121,27 +134,8 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
             `Links sem sobreposição: ${link.text} e ${other.text}.`);
         }
       }
-      const products = await evaluate(`(() => {
-        const section = document.querySelector('#produtos');
-        return section && { notice: section.innerText, cards: [...section.querySelectorAll('li')].map(card => {
-          const image = card.querySelector('img');
-          const box = card.getBoundingClientRect();
-          return { name: card.querySelector('h3')?.innerText, description: card.querySelector('p')?.innerText,
-            alt: image?.alt, loaded: image?.complete && image.naturalWidth > 0,
-            width: image?.getAttribute('width'), height: image?.getAttribute('height'),
-            left: box.left, right: box.right };
-        }) };
-      })()`);
-      assert.ok(products, 'Product section must exist');
-      assert.match(products.notice, /ilustrativ/i);
-      assert.match(products.notice, /Uma seleção para conhecer/i);
-      assert.ok(products.notice.includes('Esta seleção é ilustrativa. Os produtos não estão disponíveis para compra.'));
-      assert.ok(products.cards.length >= 2, 'At least two products');
-      for (const card of products.cards) {
-        assert.ok(card.name && card.description && card.alt && card.loaded && card.width && card.height,
-          'Each product has a name, description and loaded accessible image');
-        assert.ok(card.left >= 0 && card.right <= width, 'Card fits viewport');
-      }
+      assert.equal(await evaluate('document.querySelectorAll("#produtos li").length'), 0,
+        'A vitrine permanece vazia quando a API não retorna produtos.');
       const contact = await evaluate(`(() => {
         const section = document.querySelector('#contato');
         const footer = document.querySelector('body > footer');
@@ -169,7 +163,7 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
       assert.equal(result.lang, 'pt-BR');
       assert.ok(result.width <= width && result.width >= width - 20, 'Viewport width allows for a vertical scrollbar');
       assert.equal(result.scrollWidth, result.width, 'A página não deve rolar horizontalmente.');
-      assert.equal(result.controls, 0, 'A chamada provisória não deve oferecer controles.');
+      assert.equal(result.calloutControls, 0, 'A chamada provisória não deve oferecer controles.');
       assert.ok(result.blocks.some(({ text }) => text === 'Loja Exemplo'));
       assert.ok(result.blocks.some(({ text }) => /marca e proposta provisórias/i.test(text)));
       assert.ok(result.blocks.some(({ text }) => text === notice));
@@ -270,7 +264,7 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
         assert.equal(destination.hash, href, `Destino de ${text}.`);
         assert.ok(destination.visible, `Seção de ${text} visível após Enter.`);
         assert.equal(destination.heading, {
-          'Início': 'Produtos para o dia a dia', 'Produtos': 'Produtos de exemplo',
+          'Início': 'Produtos para o dia a dia', 'Produtos': 'Produtos',
           'Sobre': 'Sobre a loja', 'Contato': 'Contato',
         }[text], `Conteúdo da seção de ${text}.`);
       }
@@ -295,6 +289,7 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
   } finally {
     processHandle.kill();
     await closed.catch(() => {});
+    await new Promise((resolve) => server.close(resolve));
     const resolved = await realpath(profile);
     if (dirname(resolved) === temp && basename(resolved).startsWith('pb01-browser-')) {
       await rm(resolved, { recursive: true, force: true, maxRetries: 3 });
