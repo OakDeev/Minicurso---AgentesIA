@@ -1,5 +1,5 @@
 import { sessionSeconds, validCredentials } from './admin-store.mjs';
-import { validateProduct } from './admin-products.mjs';
+import { parseProductValue, validateProduct } from './admin-products.mjs';
 
 const cookieName = 'loja_admin_session';
 const endpoint = '/api/admin/session';
@@ -40,7 +40,7 @@ function allowedOrigin(request, origin) {
   return sent === `http://127.0.0.1${suffix}` || sent === `http://localhost${suffix}`;
 }
 
-async function readJson(request, maxBodyBytes) {
+async function readJson(request, maxBodyBytes, reviver) {
   const type = request.headers['content-type']?.split(';')[0].trim().toLowerCase();
   if (type !== 'application/json' || Number(request.headers['content-length']) > maxBodyBytes) return null;
 
@@ -52,7 +52,7 @@ async function readJson(request, maxBodyBytes) {
     chunks.push(chunk);
   }
   try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)), reviver);
   } catch {
     return null;
   }
@@ -90,7 +90,7 @@ export function createAdminSessionHandler({ store, origin, secure, now }) {
       return apiError(response, 405, ['method_not_allowed', 'Método não permitido.']);
     }
 
-    const { error, product } = validateProduct(await readJson(request, 64 * 1024));
+    const { error, product } = validateProduct(await readJson(request, 64 * 1024, parseProductValue));
     if (error) return apiError(response, 400, error);
     const created = store.createProduct(token, now(), product);
     if (!created) return apiError(response, 401, sessionError);

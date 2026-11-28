@@ -46,11 +46,11 @@ async function fixture(t) {
     origin = `http://127.0.0.1:${server.address().port}`;
   }
 
-  function request(path, { method = 'POST', body, headers } = {}) {
+  function request(path, { method = 'POST', body, rawBody, headers } = {}) {
     return fetch(origin + path, {
       method,
       headers: { 'Content-Type': 'application/json', Origin: origin, ...headers },
-      body: JSON.stringify(body),
+      body: rawBody ?? JSON.stringify(body),
     });
   }
 
@@ -160,6 +160,25 @@ test('rejeita campos inválidos e aceita zero centavo', async (t) => {
   assert.equal(record.imageUrl, null);
   assert.equal(record.imageAlt, null);
   assert.equal(record.features, null);
+});
+
+test('valida o preço em centavos antes de qualquer arredondamento do JSON', async (t) => {
+  const app = await fixture(t);
+  const createWithPrice = (price) => app.request('/api/admin/products', {
+    headers: { Cookie: app.cookie },
+    rawBody: `{"name":"Caneca","description":"Caneca de cerâmica","priceCents":${price}}`,
+  });
+
+  for (const price of ['0.99999999999999999', '-1e-1000', '1e-1000', '9007199254740990.1']) {
+    await expectError(await createWithPrice(price), 400, 'invalid_price');
+  }
+  assert.equal(app.withDatabase(countProducts), 0);
+
+  for (const price of ['1234.0', '123400e-2']) {
+    const response = await createWithPrice(price);
+    assert.equal(response.status, 201);
+    assert.equal((await response.json()).priceCents, 1234);
+  }
 });
 
 test('exige sessão válida e origem autorizada antes de criar qualquer registro', async (t) => {

@@ -2,6 +2,17 @@ function text(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+export function parseProductValue(key, value, { source }) {
+  if (key !== 'priceCents' || !Number.isSafeInteger(value) || value < 0) return value;
+
+  // O JSON.parse pode arredondar um valor fracionário para um inteiro seguro.
+  const [coefficient, exponent = '0'] = source.split(/[eE]/);
+  const [whole, fraction = ''] = coefficient.split('.');
+  const decimalPlaces = fraction.length - Number(exponent);
+  const digits = whole + fraction;
+  return decimalPlaces > 0 && /[1-9]/.test(digits.slice(-decimalPlaces)) ? NaN : value;
+}
+
 export function validateProduct(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { error: ['invalid_product', 'Envie os dados do produto em JSON com até 64 KB.'] };
