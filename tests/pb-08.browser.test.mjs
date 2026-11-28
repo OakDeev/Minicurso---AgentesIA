@@ -88,7 +88,7 @@ test('o painel preserva campos intocados e libera o login ao perder a sessão', 
     await evaluate('document.querySelector("#product-items button").click()');
     await evaluate('document.querySelector("#product-name").value = "Caneca revisada"');
     await evaluate('document.querySelector("#product-form").requestSubmit()');
-    await until('document.querySelector("#product-status").textContent.includes("atualizado com sucesso")');
+    await until('document.querySelector("#product-list-status").textContent.includes("atualizado com sucesso")');
     const response = await fetch(productsUrl, { headers: { Cookie: cookie } });
     assert.equal(response.status, 200);
     const [updated] = await response.json();
@@ -97,7 +97,6 @@ test('o painel preserva campos intocados e libera o login ao perder a sessão', 
   });
 
   await t.test('restaurar o painel com sessão revogada fecha a confirmação', async () => {
-    await evaluate('document.querySelector("#cancel-product").click()');
     await until('document.querySelector("#product-items h3")?.textContent === "Caneca revisada"');
     await evaluate('document.querySelector("[id^=availability-]").click()');
     assert.equal(await evaluate('document.querySelector("#deactivate-dialog").open'), true);

@@ -94,7 +94,6 @@ export function createAdminSessionHandler({ store, origin, secure, now }) {
 
   async function handleProducts(request, response, token, pathId) {
     const creating = pathId === undefined && request.method === 'POST';
-    if (creating && !allowedOrigin(request, origin)) return apiError(response, 401, originError);
     if (!store.hasSession(token, now())) return apiError(response, 401, sessionError);
     if (!allowedOrigin(request, origin)) return apiError(response, 403, originError);
     if (creating) return createProduct(request, response, token);

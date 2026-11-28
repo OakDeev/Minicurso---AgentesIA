@@ -185,7 +185,9 @@ test('exige sessão válida e origem autorizada antes de criar qualquer registro
   const app = await fixture(t);
   const path = '/api/admin/products';
   await expectError(await app.request(path, { body: product }), 401, 'unauthorized');
-  await expectError(await app.create(product, { Origin: 'https://example.com' }), 401, 'invalid_origin');
+  const blocked = { Origin: 'https://example.com' };
+  await expectError(await app.request(path, { body: product, headers: blocked }), 401, 'unauthorized');
+  await expectError(await app.create(product, blocked), 403, 'invalid_origin');
   await expectError(await app.create(product, { Cookie: 'loja_admin_session=' + 'a'.repeat(43) }), 401, 'unauthorized');
   const logoutResponse = await app.request('/api/admin/session', { method: 'DELETE', headers: { Cookie: app.cookie } });
   assert.equal(logoutResponse.status, 204);

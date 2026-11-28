@@ -267,20 +267,23 @@ function openProductForm(product = null) {
   resetProductForm();
   if (product) fillProductForm(product);
   productTitle.textContent = product ? 'Editar produto próprio' : 'Cadastrar produto próprio';
-  cancelProduct.textContent = product ? 'Cancelar edição' : 'Voltar à lista';
   productList.hidden = true;
   productForm.hidden = false;
   productTitle.focus();
+}
+
+function showProductList() {
+  resetProductForm();
+  productForm.hidden = true;
+  productList.hidden = false;
+  listTitle.focus();
 }
 
 newProduct.addEventListener('click', () => openProductForm());
 retryProducts.addEventListener('click', () => { void loadProducts(retryProducts); });
 cancelProduct.addEventListener('click', () => {
   if (busy) return;
-  resetProductForm();
-  productForm.hidden = true;
-  productList.hidden = false;
-  listTitle.focus();
+  showProductList();
   void loadProducts();
 });
 
@@ -330,13 +333,15 @@ productForm.addEventListener('submit', (event) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(changes),
       });
-      if (response.status === 201) {
-        productForm.reset();
-        return 'Produto cadastrado com sucesso.';
-      }
-      if (response.status === 200) {
-        fillProductForm(await response.json());
-        return 'Produto atualizado com sucesso.';
+      if (response.status === 201 || response.status === 200) {
+        const saved = await response.json();
+        const created = response.status === 201;
+        renderProducts(created
+          ? [saved, ...listedProducts]
+          : listedProducts.map((item) => item.id === saved.id ? saved : item));
+        showProductList();
+        listStatus.textContent = created ? 'Produto cadastrado com sucesso.' : 'Produto atualizado com sucesso.';
+        return;
       }
       if (response.status === 401) {
         requireSession('Entre novamente para salvar o produto. Os dados digitados foram mantidos.');
