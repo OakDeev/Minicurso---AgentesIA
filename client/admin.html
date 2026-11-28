@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Área administrativa — Loja Exemplo</title>
+    <link rel="stylesheet" href="css/admin.css">
+    <script src="js/admin.js" defer></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="header-inner">
+        <span class="brand">Loja Exemplo</span>
+        <a href="index.html">Voltar à loja</a>
+      </div>
+    </header>
+    <main>
+      <h1>Área administrativa</h1>
+      <p id="admin-status" role="status"></p>
+      <p id="admin-error" role="alert"></p>
+      <noscript><p>Ative o JavaScript para acessar a área administrativa.</p></noscript>
+
+      <form id="admin-login" method="post" action="/api/admin/session" hidden>
+        <div class="field">
+          <label for="admin-username">Usuário</label>
+          <input id="admin-username" name="username" autocomplete="username" maxlength="128" required>
+        </div>
+        <div class="field">
+          <label for="admin-password">Senha</label>
+          <input id="admin-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
+        </div>
+        <button type="submit">Entrar</button>
+      </form>
+
+      <section id="admin-panel" aria-labelledby="admin-session-title" hidden>
+        <h2 id="admin-session-title" tabindex="-1">Sessão ativa</h2>
+        <button id="admin-logout" type="button">Sair</button>
+      </section>
+    </main>
+  </body>
+</html>
