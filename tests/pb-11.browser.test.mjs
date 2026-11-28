@@ -48,9 +48,10 @@ async function startJourney(t, width) {
   const [handleRequest] = server.listeners('request');
   server.removeListener('request', handleRequest);
   server.on('request', (request, response) => {
-    const fault = request.method === 'GET' && faults.get(request.url);
+    const key = `${request.method} ${request.url}`;
+    const fault = faults.get(key);
     if (!fault) return handleRequest(request, response);
-    faults.delete(request.url);
+    faults.delete(key);
     fault(response);
   });
   server.listen(0, '127.0.0.1');
@@ -99,11 +100,30 @@ async function startJourney(t, width) {
     assert.equal(await evaluate(`(() => {
       const element = document.activeElement;
       const { left, right } = element.getBoundingClientRect();
-      const { outlineStyle, outlineWidth } = getComputedStyle(element);
+      const { outlineColor, outlineStyle, outlineWidth } = getComputedStyle(element);
       const { clientWidth, scrollWidth } = document.documentElement;
+      const channels = color => color.match(/[\\d.]+/g).map(Number);
+      const luminance = color => {
+        const [r, g, b] = channels(color).slice(0, 3).map(channel => {
+          const value = channel / 255;
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const opaque = (channels(outlineColor)[3] ?? 1) === 1;
+      let contrast = 3;
+      if (location.pathname === '/admin.html') {
+        let surface = element.parentElement;
+        while (surface && getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)') {
+          surface = surface.parentElement;
+        }
+        const foreground = luminance(outlineColor);
+        const background = surface ? luminance(getComputedStyle(surface).backgroundColor) : 1;
+        contrast = (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+      }
       return innerWidth === ${width} && scrollWidth === clientWidth
         && left >= 0 && right <= clientWidth && element.matches(':focus-visible')
-        && outlineStyle !== 'none' && parseFloat(outlineWidth) >= 2;
+        && outlineStyle !== 'none' && parseFloat(outlineWidth) >= 2 && opaque && contrast >= 3;
     })()`), true, `Foco visível e sem rolagem horizontal em ${width}px: ${name}.`);
   }
 
@@ -126,12 +146,12 @@ async function startJourney(t, width) {
   );
   const visible = (selector) => until(`document.querySelector(${JSON.stringify(selector)})?.checkVisibility()`);
 
-  return { page, faults, evaluate, until, activate, fill, navigate, textIs, visible, base };
+  return { page, faults, evaluate, until, activate, fill, tabTo, navigate, textIs, visible, base };
 }
 
 for (const width of [375, 768, 1440]) {
   test(`PB-11 percorre a área administrativa por teclado a ${width}px`, { timeout: 30_000 }, async (t) => {
-    const { page, faults, evaluate, until, activate, fill, navigate, textIs, visible, base } = await startJourney(t, width);
+    const { page, faults, evaluate, until, activate, fill, tabTo, navigate, textIs, visible, base } = await startJourney(t, width);
     const openAdmin = () => activate('a[href="admin.html"]', 'Área administrativa', 'link');
     const openStore = () => activate('a[href="index.html"]', 'Voltar à loja', 'link');
     const login = () => activate('#admin-login button', 'Entrar');
@@ -146,7 +166,7 @@ for (const width of [375, 768, 1440]) {
     await textIs('#status-produtos', emptyCatalog);
     if (width === 375) {
       const sessionPending = Promise.withResolvers();
-      faults.set('/api/admin/session', (response) => {
+      faults.set('GET /api/admin/session', (response) => {
         sessionPending.resolve(response);
       });
       await openAdmin();
@@ -171,7 +191,7 @@ for (const width of [375, 768, 1440]) {
       await textIs('#admin-error', 'Usuário ou senha inválidos.');
       await visible('#admin-login');
       assert.equal(await evaluate('document.querySelector("#admin-panel").hidden'), true);
-      faults.set('/api/admin/products', (response) => response.writeHead(503).end());
+      faults.set('GET /api/admin/products', (response) => response.writeHead(503).end());
     }
     await fill('#admin-password', 'Senha', account.password);
     await login();
@@ -193,6 +213,14 @@ for (const width of [375, 768, 1440]) {
       await descriptionIs('   ');
     }
     await fill('#product-description', 'Descrição detalhada', original);
+    for (const [selector, label] of [
+      ['#product-price', 'Preço em reais (opcional)'],
+      ['#product-image-url', 'URL HTTPS da imagem (opcional)'],
+      ['#product-image-alt', 'Texto alternativo da imagem'],
+      ['#product-features', 'Características (opcional)'],
+    ]) {
+      await tabTo(selector, 'input', label);
+    }
     await save();
     await textIs('#product-list-status', 'Produto cadastrado com sucesso.');
     await visible('#product-list');
@@ -212,9 +240,21 @@ for (const width of [375, 768, 1440]) {
     await edit();
     await descriptionIs(original);
     await fill('#product-description', 'Descrição detalhada', updated);
+    if (width === 375) {
+      const [product] = await (await fetch(`${base}/api/products`)).json();
+      faults.set(`PATCH /api/admin/products/${product.id}`, (response) => response.writeHead(503).end());
+      await save();
+      await textIs('#product-error', 'Não foi possível se comunicar com o servidor. Tente novamente.');
+      assert.equal(await evaluate('document.querySelector("#product-name").value'), name);
+      await descriptionIs(updated);
+    }
     await save();
     await textIs('#product-list-status', 'Produto atualizado com sucesso.');
     await visible('#product-list');
+    const publicResponse = await fetch(`${base}/api/products`);
+    assert.equal(publicResponse.status, 200);
+    const [saved] = await publicResponse.json();
+    assert.equal(saved.description, updated);
     await edit();
     await descriptionIs(updated);
     await activate('#cancel-product', 'Voltar à lista');
@@ -253,3 +293,39 @@ for (const width of [375, 768, 1440]) {
     assert.equal(await evaluate('location.pathname'), '/index.html');
   });
 }
+
+test('PB-11 recupera a lista inteira ao cadastrar após uma falha de consulta', { timeout: 20_000 }, async (t) => {
+  const { faults, evaluate, activate, fill, navigate, textIs, visible, base } = await startJourney(t, 375);
+  const productsUrl = `${base}/api/admin/products`;
+  const session = await fetch(`${base}/api/admin/session`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(account),
+  });
+  assert.equal(session.status, 204);
+  const seeded = await fetch(productsUrl, {
+    method: 'POST',
+    headers: { Cookie: session.headers.get('set-cookie').split(';')[0], 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Caderno cadastrado', description: 'Capa de papel reciclado.' }),
+  });
+  assert.equal(seeded.status, 201);
+
+  await navigate('/');
+  await textIs('#produtos li h3', 'Caderno cadastrado');
+  await activate('a[href="admin.html"]', 'Área administrativa', 'link');
+  await visible('#admin-login');
+  await fill('#admin-username', 'Usuário', account.username);
+  await fill('#admin-password', 'Senha', account.password);
+  faults.set('GET /api/admin/products', (response) => response.writeHead(503).end());
+  await activate('#admin-login button', 'Entrar');
+  await visible('#retry-products');
+  await activate('#new-product', 'Cadastrar produto');
+  await fill('#product-name', 'Nome', name);
+  await fill('#product-description', 'Descrição detalhada', original);
+  await activate('#product-form button[type=submit]', 'Salvar produto');
+  await textIs('#product-list-status', 'Produto cadastrado com sucesso.');
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#product-items h3")].map(item => item.textContent)'),
+    [name, 'Caderno cadastrado']);
+  await textIs('#product-list-error', '');
+  assert.equal(await evaluate('document.querySelector("#retry-products").hidden'), true);
+});

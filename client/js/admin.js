@@ -309,9 +309,10 @@ function showProductError(code, message) {
 }
 
 productForm.addEventListener('input', (event) => event.target.removeAttribute('aria-invalid'));
-productForm.addEventListener('submit', (event) => {
+productForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  void withFeedback('Salvando produto…', saveProduct, async () => {
+  let confirmation;
+  await withFeedback('Salvando produto…', saveProduct, async () => {
     const fields = Object.values(productFields);
     for (const field of fields) field.removeAttribute('aria-invalid');
     const data = productFormValues();
@@ -340,7 +341,7 @@ productForm.addEventListener('submit', (event) => {
           ? [saved, ...listedProducts]
           : listedProducts.map((item) => item.id === saved.id ? saved : item));
         showProductList();
-        listStatus.textContent = created ? 'Produto cadastrado com sucesso.' : 'Produto atualizado com sucesso.';
+        confirmation = created ? 'Produto cadastrado com sucesso.' : 'Produto atualizado com sucesso.';
         return;
       }
       if (response.status === 401) {
@@ -354,6 +355,9 @@ productForm.addEventListener('submit', (event) => {
       for (const field of fields) field.readOnly = false;
     }
   }, productStatus, productError);
+  if (!confirmation) return;
+  if (!retryProducts.hidden) await loadProducts();
+  if (!panel.hidden) listStatus.textContent = confirmation;
 });
 
 window.addEventListener('pageshow', (event) => {
