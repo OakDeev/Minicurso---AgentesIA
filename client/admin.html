@@ -33,8 +33,43 @@
       </form>
 
       <section id="admin-panel" aria-labelledby="admin-session-title" hidden>
-        <h2 id="admin-session-title" tabindex="-1">Sessão ativa</h2>
-        <button id="admin-logout" type="button">Sair</button>
+        <div class="session-bar">
+          <h2 id="admin-session-title" tabindex="-1">Sessão ativa</h2>
+          <button id="admin-logout" type="button">Sair</button>
+        </div>
+
+        <form id="product-form" method="post" action="/api/admin/products" aria-labelledby="product-title">
+          <h2 id="product-title">Cadastrar produto próprio</h2>
+          <div class="field">
+            <label for="product-name">Nome</label>
+            <input id="product-name" name="name" aria-errormessage="product-error" required>
+          </div>
+          <div class="field">
+            <label for="product-description">Descrição detalhada</label>
+            <textarea id="product-description" name="description" rows="4" aria-errormessage="product-error" required></textarea>
+          </div>
+          <div class="field">
+            <label for="product-price">Preço em reais (opcional)</label>
+            <input id="product-price" name="price" inputmode="decimal" aria-describedby="product-price-hint" aria-errormessage="product-error">
+            <p class="hint" id="product-price-hint">Use até duas casas decimais, como 12,34.</p>
+          </div>
+          <div class="field">
+            <label for="product-image-url">URL HTTPS da imagem (opcional)</label>
+            <input id="product-image-url" name="imageUrl" type="url" aria-errormessage="product-error">
+          </div>
+          <div class="field">
+            <label for="product-image-alt">Texto alternativo da imagem</label>
+            <input id="product-image-alt" name="imageAlt" aria-describedby="product-image-hint" aria-errormessage="product-error">
+            <p class="hint" id="product-image-hint">Descreva a imagem se informar uma URL.</p>
+          </div>
+          <div class="field">
+            <label for="product-features">Características (opcional)</label>
+            <textarea id="product-features" name="features" rows="3" aria-errormessage="product-error"></textarea>
+          </div>
+          <button type="submit">Salvar produto</button>
+          <p class="feedback" id="product-status" role="status"></p>
+          <p class="feedback error-feedback" id="product-error" role="alert"></p>
+        </form>
       </section>
     </main>
   </body>

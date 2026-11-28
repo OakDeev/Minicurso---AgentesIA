@@ -1,8 +1,9 @@
 import { sessionSeconds, validCredentials } from './admin-store.mjs';
+import { validateProduct } from './admin-products.mjs';
 
 const cookieName = 'loja_admin_session';
 const endpoint = '/api/admin/session';
-const maxBodyBytes = 8192;
+const productsEndpoint = '/api/admin/products';
 const credentialsError = ['invalid_credentials', 'Usuário ou senha inválidos.'];
 const sessionError = ['unauthorized', 'A sessão administrativa não está ativa.'];
 const bodyError = ['invalid_input', 'Informe um usuário e uma senha válidos.'];
@@ -39,7 +40,7 @@ function allowedOrigin(request, origin) {
   return sent === `http://127.0.0.1${suffix}` || sent === `http://localhost${suffix}`;
 }
 
-async function readCredentials(request) {
+async function readJson(request, maxBodyBytes) {
   const type = request.headers['content-type']?.split(';')[0].trim().toLowerCase();
   if (type !== 'application/json' || Number(request.headers['content-length']) > maxBodyBytes) return null;
 
@@ -51,8 +52,7 @@ async function readCredentials(request) {
     chunks.push(chunk);
   }
   try {
-    const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
-    return validCredentials(data) ? data : null;
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
   } catch {
     return null;
   }
@@ -70,8 +70,8 @@ export function createAdminSessionHandler({ store, origin, secure, now }) {
     const address = request.socket.remoteAddress;
     let time = now();
     if (rejectBlocked(response, store.loginBlockedUntil(address, time), time)) return;
-    const credentials = await readCredentials(request);
-    if (!credentials) return apiError(response, 400, bodyError);
+    const credentials = await readJson(request, 8192);
+    if (!validCredentials(credentials)) return apiError(response, 400, bodyError);
     time = now();
     if (rejectBlocked(response, store.loginBlockedUntil(address, time), time)) return;
 
@@ -83,12 +83,29 @@ export function createAdminSessionHandler({ store, origin, secure, now }) {
     response.writeHead(204, { 'Set-Cookie': sessionCookie(token, sessionSeconds, secure) }).end();
   }
 
-  return async function handleAdminSession(request, response, path) {
+  async function createProduct(request, response, token) {
+    if (!store.hasSession(token, now())) return apiError(response, 401, sessionError);
+    if (request.method !== 'POST') {
+      response.setHeader('Allow', 'POST');
+      return apiError(response, 405, ['method_not_allowed', 'Método não permitido.']);
+    }
+
+    const { error, product } = validateProduct(await readJson(request, 64 * 1024));
+    if (error) return apiError(response, 400, error);
+    const created = store.createProduct(token, now(), product);
+    if (!created) return apiError(response, 401, sessionError);
+    return apiJson(response, 201, created);
+  }
+
+  return async function handleAdmin(request, response, path) {
     response.setHeader('Cache-Control', 'no-store');
-    if (path !== endpoint) return apiError(response, 404, ['not_found', 'Recurso não encontrado.']);
+    if (path !== endpoint && path !== productsEndpoint) {
+      return apiError(response, 404, ['not_found', 'Recurso não encontrado.']);
+    }
     if (!allowedOrigin(request, origin)) return apiError(response, 401, ['invalid_origin', 'Origem da solicitação inválida.']);
 
     const token = requestToken(request);
+    if (path === productsEndpoint) return createProduct(request, response, token);
     switch (request.method) {
       case 'POST':
         return signIn(request, response);

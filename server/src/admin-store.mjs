@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { closeSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -65,6 +65,19 @@ export function openAdminStore(path = defaultDatabasePath) {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS admin_login_failures_address_time
         ON admin_login_failures (address, failed_at);
+      CREATE TABLE IF NOT EXISTS products (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        price_cents INTEGER CHECK (price_cents >= 0),
+        image_url TEXT,
+        image_alt TEXT,
+        features TEXT,
+        origin TEXT NOT NULL CHECK (origin = 'proprio'),
+        status TEXT NOT NULL CHECK (status IN ('ativo', 'inativo')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
     `);
   } catch (error) {
     db.close();
@@ -81,9 +94,17 @@ export function openAdminStore(path = defaultDatabasePath) {
     SELECT ?, id, ? FROM admin_accounts WHERE id = 1 AND salt = ?
   `);
   const deleteExpired = db.prepare('DELETE FROM admin_sessions WHERE expires_at <= ?');
-  const findSession = db.prepare(`
+  const activeSession = `
     SELECT 1 FROM admin_sessions JOIN admin_accounts ON admin_accounts.id = admin_sessions.admin_id
     WHERE token_hash = ? AND expires_at > ?
+  `;
+  const findSession = db.prepare(activeSession);
+  const insertProduct = db.prepare(`
+    INSERT INTO products (id, name, description, price_cents, image_url, image_alt, features, origin, status, created_at, updated_at)
+    SELECT ?, ?, ?, ?, ?, ?, ?, 'proprio', 'ativo', ?, ?
+    WHERE EXISTS (${activeSession})
+    RETURNING id, name, description, price_cents AS priceCents, image_url AS imageUrl, image_alt AS imageAlt,
+      features, origin, status, created_at AS createdAt, updated_at AS updatedAt
   `);
   const deleteSession = db.prepare('DELETE FROM admin_sessions WHERE token_hash = ? AND expires_at > ?');
   const loginFailures = db.prepare(`
@@ -155,6 +176,13 @@ export function openAdminStore(path = defaultDatabasePath) {
 
     revokeSession(token, now) {
       return Boolean(token && deleteSession.run(tokenHash(token), now).changes);
+    },
+
+    createProduct(token, now, { name, description, priceCents, imageUrl, imageAlt, features }) {
+      const timestamp = new Date(now).toISOString();
+      return insertProduct.get(
+        randomUUID(), name, description, priceCents, imageUrl, imageAlt, features, timestamp, timestamp, tokenHash(token), now,
+      );
     },
 
     close() {

@@ -42,8 +42,9 @@ h2 { margin: 0 0 1.25rem; font-size: 1.25rem; }
 .field { margin-bottom: 1.25rem; }
 label { display: block; margin-bottom: 0.375rem; font-weight: 650; }
 
-input, button { min-height: 2.75rem; border-radius: 0.5rem; font: inherit; }
-input { width: 100%; padding: 0.5rem 0.75rem; border: 1px solid #648075; }
+input, textarea, button { min-height: 2.75rem; border-radius: 0.5rem; font: inherit; }
+input, textarea { display: block; width: 100%; padding: 0.5rem 0.75rem; border: 1px solid #648075; }
+textarea { resize: vertical; }
 button {
   width: 100%;
   padding: 0.625rem 1rem;
@@ -58,8 +59,31 @@ button:hover { background: #004b32; }
 button[aria-disabled="true"] { background: #325c4c; cursor: wait; }
 :focus-visible { outline: 3px solid #126c50; outline-offset: 3px; }
 
-#admin-status:empty, #admin-error:empty { margin-block: 0; }
-#admin-error:not(:empty) {
+.session-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1.75rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid #d5e4dc;
+}
+
+.session-bar h2 { margin: 0; }
+#admin-logout {
+  width: auto;
+  border-color: #648075;
+  background: #fff;
+  color: #006342;
+}
+
+#admin-logout:hover, #admin-logout[aria-disabled="true"] { background: #f3f9f6; }
+.hint { margin: 0.375rem 0 0; color: #435d52; font-size: 0.875rem; }
+[aria-invalid="true"] { border-color: #a32f1d; }
+.feedback { margin: 0.75rem 0 0; }
+#admin-status:empty, #admin-error:empty, .feedback:empty { margin-block: 0; }
+#admin-error:not(:empty), .error-feedback:not(:empty) {
   padding: 0.75rem;
   border-left: 3px solid #a32f1d;
   background: #fff1ed;

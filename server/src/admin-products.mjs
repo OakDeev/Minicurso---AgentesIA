@@ -1,0 +1,38 @@
+function text(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+export function validateProduct(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { error: ['invalid_product', 'Envie os dados do produto em JSON com até 64 KB.'] };
+  }
+
+  const name = text(input.name);
+  if (!name) return { error: ['invalid_name', 'Informe o nome do produto.'] };
+
+  const description = text(input.description);
+  if (!description) return { error: ['invalid_description', 'Informe a descrição detalhada do produto.'] };
+
+  const priceCents = input.priceCents ?? null;
+  if (priceCents !== null && (!Number.isSafeInteger(priceCents) || priceCents < 0)) {
+    return { error: ['invalid_price', 'Informe um preço não negativo em centavos inteiros.'] };
+  }
+
+  const imageUrl = text(input.imageUrl);
+  const imageAlt = text(input.imageAlt);
+  if ((input.imageUrl != null && typeof input.imageUrl !== 'string')
+    || ((imageUrl || imageAlt) && (!/^https:\/\/[^/\s?#\\]+[^\s\\]*$/i.test(imageUrl) || !URL.canParse(imageUrl)))) {
+    return { error: ['invalid_image_url', 'Informe um endereço HTTPS válido para a imagem.'] };
+  }
+  if ((input.imageAlt != null && typeof input.imageAlt !== 'string') || (imageUrl && !imageAlt)) {
+    return { error: ['invalid_image_alt', 'Descreva a imagem no campo Texto alternativo.'] };
+  }
+
+  if (input.features != null && typeof input.features !== 'string') {
+    return { error: ['invalid_features', 'Informe as características como texto.'] };
+  }
+
+  return {
+    product: { name, description, priceCents, imageUrl: imageUrl || null, imageAlt: imageAlt || null, features: text(input.features) || null },
+  };
+}
