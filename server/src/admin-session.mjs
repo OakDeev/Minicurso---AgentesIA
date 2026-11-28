@@ -14,7 +14,7 @@ export function apiJson(response, status, payload) {
   response.end(JSON.stringify(payload));
 }
 
-function apiError(response, status, [code, message]) {
+export function apiError(response, status, [code, message]) {
   apiJson(response, status, { error: { code, message } });
 }
 

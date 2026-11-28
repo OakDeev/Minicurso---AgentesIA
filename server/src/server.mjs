@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createAdminSessionHandler, apiJson } from './admin-session.mjs';
+import { createAdminSessionHandler, apiError, apiJson } from './admin-session.mjs';
 import { openAdminStore } from './admin-store.mjs';
 
 const client = new URL('../../client/', import.meta.url);
@@ -37,7 +37,14 @@ export function createStoreServer({ databasePath, origin, secure = false, now = 
     response.setHeader('X-Content-Type-Options', 'nosniff');
     try {
       const path = new URL(request.url, 'http://localhost').pathname;
-      if (path.startsWith('/api/')) {
+      if (path === '/api/products') {
+        response.setHeader('Cache-Control', 'no-store');
+        if (request.method !== 'GET') {
+          response.setHeader('Allow', 'GET');
+          return apiError(response, 405, ['method_not_allowed', 'Método não permitido.']);
+        }
+        return apiJson(response, 200, store.listActiveProducts());
+      } else if (path.startsWith('/api/')) {
         await handleAdmin(request, response, path);
       } else {
         if (path === '/admin.html') {

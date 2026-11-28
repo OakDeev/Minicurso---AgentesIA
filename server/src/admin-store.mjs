@@ -112,8 +112,11 @@ export function openAdminStore(path = defaultDatabasePath) {
   const ownProducts = db.prepare(`
     SELECT ${productColumns} FROM products WHERE origin = 'proprio' ORDER BY created_at DESC, rowid DESC
   `);
+  const activeProducts = db.prepare(`
+    SELECT ${productColumns} FROM products WHERE origin = 'proprio' AND status = 'ativo' ORDER BY created_at DESC, rowid DESC
+  `);
   const editProduct = db.prepare(`
-    UPDATE products SET name = ?, description = ?, price_cents = ?, image_url = ?, image_alt = ?, features = ?, updated_at = ?
+    UPDATE products SET name = ?, description = ?, price_cents = ?, image_url = ?, image_alt = ?, features = ?, status = ?, updated_at = ?
     WHERE id = ? AND origin = 'proprio'
     RETURNING ${productColumns}
   `);
@@ -200,6 +203,10 @@ export function openAdminStore(path = defaultDatabasePath) {
       return ownProducts.all();
     },
 
+    listActiveProducts() {
+      return activeProducts.all();
+    },
+
     updateProduct(token, now, id, changes) {
       return transaction(() => {
         if (!findSession.get(tokenHash(token), now)) return { unauthorized: true };
@@ -208,9 +215,11 @@ export function openAdminStore(path = defaultDatabasePath) {
 
         const { error, product } = validateProductPatch(changes, current);
         if (error) return { error };
-        const { name, description, priceCents, imageUrl, imageAlt, features } = product;
+        if (Object.entries(product).every(([key, value]) => current[key] === value)) return { product: current };
+
+        const { name, description, priceCents, imageUrl, imageAlt, features, status } = product;
         const timestamp = new Date(Math.max(now, Date.parse(current.updatedAt) + 1)).toISOString();
-        return { product: editProduct.get(name, description, priceCents, imageUrl, imageAlt, features, timestamp, id) };
+        return { product: editProduct.get(name, description, priceCents, imageUrl, imageAlt, features, status, timestamp, id) };
       });
     },
 

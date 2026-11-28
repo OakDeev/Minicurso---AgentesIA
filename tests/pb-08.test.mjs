@@ -186,3 +186,58 @@ test('retorna 404 para produto ausente ou de outra origem, sem modificar nenhum 
   assert.deepEqual(await app.list(), [own]);
   assert.equal(app.withDatabase((db) => db.prepare('SELECT name FROM products WHERE id = ?').get(external.id).name), external.name);
 });
+
+test('desativa sem apagar, persiste após reiniciar e pode reativar o mesmo produto', async (t) => {
+  const app = await fixture(t);
+  const product = await app.add('Caneca');
+  app.advance(1000);
+  const external = await app.add('Externo');
+  const other = await app.add('Ainda disponível');
+  const activeProducts = async () => {
+    const response = await app.request('/api/products', { authenticated: false });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return response.json();
+  };
+  app.withDatabase((db) => {
+    db.exec('PRAGMA ignore_check_constraints = ON');
+    db.prepare("UPDATE products SET origin = 'yamaha' WHERE id = ?").run(external.id);
+  });
+  assert.deepEqual(await activeProducts(), [other, product]);
+
+  const disabled = await app.patch(product.id, { status: 'inativo' });
+  assert.equal(disabled.status, 200);
+  const inactive = { ...product, status: 'inativo', updatedAt: '2026-11-28T12:00:01.000Z' };
+  assert.deepEqual(await disabled.json(), inactive);
+  assert.deepEqual(await activeProducts(), [other]);
+  await app.restart();
+  assert.deepEqual(await app.list(), [other, inactive]);
+  assert.deepEqual(await activeProducts(), [other]);
+
+  app.advance(1000);
+  const repeated = await app.patch(product.id, { status: 'inativo' });
+  assert.equal(repeated.status, 200);
+  assert.deepEqual(await repeated.json(), inactive);
+  const enabled = await app.patch(product.id, { status: 'ativo' });
+  assert.equal(enabled.status, 200);
+  const reactivated = { ...product, updatedAt: '2026-11-28T12:00:02.000Z' };
+  assert.deepEqual(await enabled.json(), reactivated);
+  assert.deepEqual(await activeProducts(), [other, reactivated]);
+});
+
+test('rejeita estados inválidos e preserva a última disponibilidade confirmada se a gravação falhar', async (t) => {
+  const app = await fixture(t);
+  const product = await app.add('Caneca');
+  await expectError(await app.patch(product.id, { status: 'removido' }), 400, 'invalid_status');
+  await expectError(await app.patch(product.id, { status: null }), 400, 'invalid_status');
+  app.withDatabase((db) => db.exec(`
+    CREATE TRIGGER reject_status BEFORE UPDATE OF status ON products
+    WHEN OLD.status <> NEW.status BEGIN
+      SELECT RAISE(ABORT, 'detalhe interno do banco');
+    END;
+  `));
+  const message = await expectError(await app.patch(product.id, { status: 'inativo' }), 500, 'internal_error');
+  assert.doesNotMatch(message, /detalhe interno|SQLite|UPDATE/i);
+  assert.deepEqual(await app.list(), [product]);
+  assert.deepEqual(await (await app.request('/api/products', { authenticated: false })).json(), [product]);
+});

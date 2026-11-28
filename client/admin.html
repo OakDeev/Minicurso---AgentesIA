@@ -86,6 +86,17 @@
           <p class="feedback error-feedback" id="product-error" role="alert"></p>
         </form>
       </section>
+
+      <dialog class="availability-dialog" id="deactivate-dialog" aria-labelledby="deactivate-title" aria-describedby="deactivate-description">
+        <h2 id="deactivate-title">Desativar produto?</h2>
+        <p id="deactivate-description"></p>
+        <div class="form-actions">
+          <button class="secondary-button" id="cancel-deactivation" type="button" autofocus>Cancelar</button>
+          <button id="confirm-deactivation" type="button">Desativar produto</button>
+        </div>
+        <p class="feedback" id="deactivate-status" role="status"></p>
+        <p class="feedback error-feedback" id="deactivate-error" role="alert"></p>
+      </dialog>
     </main>
   </body>
 </html>

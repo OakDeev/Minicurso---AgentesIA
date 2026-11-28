@@ -24,6 +24,12 @@ const productItems = document.querySelector('#product-items');
 const emptyProducts = document.querySelector('#empty-products');
 const newProduct = document.querySelector('#new-product');
 const retryProducts = document.querySelector('#retry-products');
+const deactivateDialog = document.querySelector('#deactivate-dialog');
+const deactivateDescription = document.querySelector('#deactivate-description');
+const cancelDeactivation = document.querySelector('#cancel-deactivation');
+const confirmDeactivation = document.querySelector('#confirm-deactivation');
+const deactivateStatus = document.querySelector('#deactivate-status');
+const deactivateError = document.querySelector('#deactivate-error');
 const productFields = {
   invalid_name: productForm.elements.namedItem('name'),
   invalid_description: productForm.elements.namedItem('description'),
@@ -34,6 +40,8 @@ const productFields = {
 };
 let busy = false;
 let editing = null;
+let listedProducts = [];
+let pendingDeactivation = null;
 
 function showSession(authenticated) {
   form.hidden = authenticated;
@@ -65,6 +73,7 @@ async function withFeedback(message, button, operation, status = statusMessage, 
 }
 
 function renderProducts(products) {
+  listedProducts = products;
   const items = products.map((product) => {
     const item = document.createElement('li');
     item.className = 'product-item';
@@ -85,13 +94,74 @@ function renderProducts(products) {
     edit.textContent = 'Editar';
     edit.setAttribute('aria-label', `Editar ${product.name}`);
     edit.addEventListener('click', () => openProductForm(product));
-    actions.append(edit);
+    const active = product.status === 'ativo';
+    const availability = document.createElement('button');
+    availability.type = 'button';
+    availability.id = `availability-${product.id}`;
+    availability.className = 'secondary-button';
+    availability.textContent = active ? 'Desativar' : 'Reativar';
+    availability.setAttribute('aria-label', `${availability.textContent} ${product.name}`);
+    availability.addEventListener('click', () => {
+      if (busy) return;
+      if (active) {
+        pendingDeactivation = product;
+        deactivateDescription.textContent = `“${product.name}” deixará de aparecer na lista pública.`;
+        deactivateStatus.textContent = '';
+        deactivateError.textContent = '';
+        deactivateDialog.showModal();
+      } else {
+        void updateAvailability(product, 'ativo', availability);
+      }
+    });
+    actions.append(edit, availability);
     item.append(summary, actions);
     return item;
   });
   productItems.replaceChildren(...items);
   emptyProducts.hidden = products.length !== 0;
 }
+
+async function updateAvailability(product, status, button) {
+  const deactivating = status === 'inativo';
+  const feedback = deactivating ? deactivateStatus : listStatus;
+  const errorFeedback = deactivating ? deactivateError : listError;
+  const loading = deactivating ? 'Desativando produto…' : 'Reativando produto…';
+  await withFeedback(loading, button, async () => {
+    const response = await fetch(`${productsEndpoint}/${encodeURIComponent(product.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    });
+    if (response.status === 401) {
+      if (deactivating) deactivateDialog.close();
+      requireSession('Entre novamente para alterar a disponibilidade.');
+      return;
+    }
+    if (!response.ok) {
+      const { error } = await response.json();
+      errorFeedback.textContent = error.message;
+      return;
+    }
+
+    const updated = await response.json();
+    const message = deactivating ? 'Produto desativado.' : 'Produto reativado.';
+    if (deactivating) deactivateDialog.close();
+    renderProducts(listedProducts.map((item) => item.id === updated.id ? updated : item));
+    document.getElementById(`availability-${updated.id}`).focus();
+    if (deactivating) listStatus.textContent = message;
+    return message;
+  }, feedback, errorFeedback);
+}
+
+cancelDeactivation.addEventListener('click', () => {
+  if (!busy) deactivateDialog.close();
+});
+deactivateDialog.addEventListener('cancel', (event) => {
+  if (busy) event.preventDefault();
+});
+confirmDeactivation.addEventListener('click', () => {
+  if (deactivateDialog.open) void updateAvailability(pendingDeactivation, 'inativo', confirmDeactivation);
+});
 
 async function loadProducts(button = null) {
   await withFeedback('Carregando produtos…', button, async () => {
@@ -163,7 +233,7 @@ logout.addEventListener('click', () => {
     resetProductForm();
     productForm.hidden = true;
     productList.hidden = false;
-    productItems.replaceChildren();
+    renderProducts([]);
     emptyProducts.hidden = true;
     listError.textContent = '';
     retryProducts.hidden = true;

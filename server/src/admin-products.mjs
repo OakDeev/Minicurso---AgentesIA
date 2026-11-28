@@ -2,7 +2,7 @@ function text(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-const editableFields = new Set(['name', 'description', 'priceCents', 'imageUrl', 'imageAlt', 'features']);
+const editableFields = new Set(['name', 'description', 'priceCents', 'imageUrl', 'imageAlt', 'features', 'status']);
 
 export function parseProductValue(key, value, { source }) {
   if (key !== 'priceCents' || !Number.isSafeInteger(value) || value < 0) return value;
@@ -55,5 +55,11 @@ export function validateProductPatch(input, current) {
   if (!fields.length || fields.some((field) => !editableFields.has(field))) {
     return { error: ['invalid_product', 'Informe pelo menos um campo editável do produto.'] };
   }
-  return validateProduct({ ...current, ...input });
+  const status = Object.hasOwn(input, 'status') ? input.status : current.status;
+  if (status !== 'ativo' && status !== 'inativo') {
+    return { error: ['invalid_status', 'Informe um estado de produto válido.'] };
+  }
+
+  const { error, product } = validateProduct({ ...current, ...input });
+  return error ? { error } : { product: { ...product, status } };
 }
