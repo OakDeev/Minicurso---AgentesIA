@@ -6,7 +6,7 @@ Use Node.js 24.12 ou posterior. O projeto usa os módulos HTTP e SQLite do Node.
 
 1. Execute `node server/src/admin-setup.mjs` em um terminal interativo. Informe o usuário e a senha. O mesmo comando redefine a conta e encerra as sessões anteriores.
 2. Execute `node server/src/server.mjs`.
-3. Abra `http://127.0.0.1:3000` e selecione **Área administrativa** no rodapé.
+3. Abra `http://127.0.0.1:3000` e selecione **Área administrativa** no cabeçalho.
 
 O banco usa `server/data/loja.sqlite` por padrão. Para usar outro arquivo, defina `LOJA_DB_PATH` com um caminho fora de `client/` e do controle de versão antes de executar os dois comandos. A porta local pode ser alterada com `PORT`.
 

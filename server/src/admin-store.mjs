@@ -1,6 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { closeSync, mkdirSync, openSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { closeSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -8,6 +8,9 @@ import { promisify } from 'node:util';
 const deriveHash = promisify(scrypt);
 const dummySalt = randomBytes(16);
 const dummyHash = Buffer.alloc(64);
+const loginWindowMs = 15 * 60 * 1000;
+const maxFailures = 5;
+const clientDirectory = fileURLToPath(new URL('../../client/', import.meta.url));
 export const sessionSeconds = 8 * 60 * 60;
 export const defaultDatabasePath = fileURLToPath(new URL('../data/loja.sqlite', import.meta.url));
 
@@ -23,9 +26,21 @@ function tokenHash(token) {
   return createHash('sha256').update(token).digest();
 }
 
+function requirePrivatePath(base, path) {
+  const fromClient = relative(base, path);
+  if (!isAbsolute(fromClient) && fromClient.split(sep)[0] !== '..') {
+    throw new Error('O banco deve ficar fora de client/.');
+  }
+}
+
 export function openAdminStore(path = defaultDatabasePath) {
   if (path !== ':memory:') {
+    path = resolve(path);
+    requirePrivatePath(clientDirectory, path);
+    const publicPath = realpathSync(clientDirectory);
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    requirePrivatePath(publicPath, realpathSync(dirname(path)));
+    if (lstatSync(path, { throwIfNoEntry: false })) requirePrivatePath(publicPath, realpathSync(path));
     closeSync(openSync(path, 'a', 0o600));
   }
   const db = new DatabaseSync(path);
@@ -43,6 +58,13 @@ export function openAdminStore(path = defaultDatabasePath) {
         admin_id INTEGER NOT NULL REFERENCES admin_accounts(id),
         expires_at INTEGER NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS admin_login_failures (
+        address TEXT NOT NULL,
+        failed_at INTEGER NOT NULL,
+        blocked_until INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS admin_login_failures_address_time
+        ON admin_login_failures (address, failed_at);
     `);
   } catch (error) {
     db.close();
@@ -64,20 +86,35 @@ export function openAdminStore(path = defaultDatabasePath) {
     WHERE token_hash = ? AND expires_at > ?
   `);
   const deleteSession = db.prepare('DELETE FROM admin_sessions WHERE token_hash = ? AND expires_at > ?');
+  const loginFailures = db.prepare(`
+    SELECT COUNT(*) AS count, COALESCE(MAX(blocked_until), 0) AS blockedUntil FROM admin_login_failures
+    WHERE address = ? AND failed_at > ?
+  `);
+  const addLoginFailure = db.prepare('INSERT INTO admin_login_failures (address, failed_at, blocked_until) VALUES (?, ?, ?)');
+  const deleteOldFailures = db.prepare('DELETE FROM admin_login_failures WHERE failed_at <= ?');
+  let sweepAt = 0;
+
+  function transaction(operation) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = operation();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
 
   return {
     async setAccount(credentials) {
       if (!validCredentials(credentials)) throw new Error('Informe um usuário e uma senha válidos.');
       const salt = randomBytes(16);
       const hash = await deriveHash(credentials.password, salt, 64);
-      db.exec('BEGIN IMMEDIATE');
-      try {
+      transaction(() => {
         saveAccount.run(credentials.username.trim(), hash, salt);
-        db.exec('DELETE FROM admin_sessions; COMMIT');
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
+        db.exec('DELETE FROM admin_sessions');
+      });
     },
 
     async verifyCredentials({ username, password }) {
@@ -87,11 +124,29 @@ export function openAdminStore(path = defaultDatabasePath) {
       return matches && account?.username === username.trim() ? account.salt : null;
     },
 
-    createSession(salt, now) {
-      const token = randomBytes(32).toString('base64url');
-      deleteExpired.run(now);
-      const { changes } = addSession.run(tokenHash(token), now + sessionSeconds * 1000, salt);
-      return changes ? token : null;
+    loginBlockedUntil(address, now) {
+      if (now >= sweepAt) {
+        deleteOldFailures.run(now - loginWindowMs);
+        sweepAt = now + loginWindowMs;
+      }
+      return loginFailures.get(address, now - loginWindowMs).blockedUntil;
+    },
+
+    completeLogin(address, salt, now) {
+      return transaction(() => {
+        const { count, blockedUntil } = loginFailures.get(address, now - loginWindowMs);
+        if (blockedUntil > now) return { blockedUntil };
+
+        if (salt) {
+          const token = randomBytes(32).toString('base64url');
+          deleteExpired.run(now);
+          const { changes } = addSession.run(tokenHash(token), now + sessionSeconds * 1000, salt);
+          if (changes) return { token };
+        }
+
+        addLoginFailure.run(address, now, count + 1 >= maxFailures ? now + loginWindowMs : 0);
+        return {};
+      });
     },
 
     hasSession(token, now) {

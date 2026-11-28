@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { runAdminSetup } from '../server/src/admin-setup.mjs';
 import { openAdminStore } from '../server/src/admin-store.mjs';
 import { createStoreServer } from '../server/src/server.mjs';
@@ -192,6 +193,22 @@ test('a quinta falha na janela de 15 minutos inicia um bloqueio de 15 minutos', 
   await login(request);
 });
 
+test('reiniciar o servidor preserva o tempo restante do bloqueio de login', async (t) => {
+  const app = await fixture(t);
+  const invalid = { body: { ...account, password: 'incorreta' } };
+  for (let count = 0; count < 5; count++) {
+    assert.equal((await app.request('POST', invalid)).status, 401);
+  }
+  app.advance(5 * 60 * 1000);
+  await app.stop();
+  const { request } = await app.start();
+  const blocked = await request('POST', { body: account });
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get('retry-after'), '600');
+  app.advance(10 * 60 * 1000);
+  await login(request);
+});
+
 test('falhas com 15 minutos completos deixam a janela de contagem', async (t) => {
   const { request, advance } = await fixture(t);
   const invalid = { body: { ...account, password: 'incorreta' } };
@@ -237,4 +254,14 @@ test('entradas malformadas recebem erro JSON sem revelar dados e o banco fica fo
   const home = await request('GET', { path: '/' });
   assert.equal(home.status, 200);
   assert.match(await home.text(), /<a href="admin\.html">Área administrativa<\/a>/);
+});
+
+test('a configuração recusa um banco dentro de client antes de abrir o arquivo', async (t) => {
+  const publicDir = fileURLToPath(new URL('../client/', import.meta.url));
+  const directory = await mkdtemp(join(publicDir, '.pb06-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  assert.throws(() => {
+    const store = openAdminStore(join(directory, 'database.sqlite'));
+    store.close();
+  }, /fora de client\//);
 });

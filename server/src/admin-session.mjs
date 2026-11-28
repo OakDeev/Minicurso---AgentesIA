@@ -2,8 +2,6 @@ import { sessionSeconds, validCredentials } from './admin-store.mjs';
 
 const cookieName = 'loja_admin_session';
 const endpoint = '/api/admin/session';
-const windowMs = 15 * 60 * 1000;
-const maxFailures = 5;
 const maxBodyBytes = 8192;
 const credentialsError = ['invalid_credentials', 'Usuário ou senha inválidos.'];
 const sessionError = ['unauthorized', 'A sessão administrativa não está ativa.'];
@@ -37,7 +35,8 @@ function allowedOrigin(request, origin) {
   if (sent === undefined) return true;
   if (origin) return sent === origin;
   const port = request.socket.localPort;
-  return sent === `http://127.0.0.1:${port}` || sent === `http://localhost:${port}`;
+  const suffix = port === 80 ? '' : `:${port}`;
+  return sent === `http://127.0.0.1${suffix}` || sent === `http://localhost${suffix}`;
 }
 
 async function readCredentials(request) {
@@ -60,43 +59,27 @@ async function readCredentials(request) {
 }
 
 export function createAdminSessionHandler({ store, origin, secure, now }) {
-  const attempts = new Map();
-  let sweepAt = 0;
-
-  function blocked(response, address, time) {
-    if (time >= sweepAt) {
-      for (const [key, { lastFailure, blockedUntil }] of attempts) {
-        if (time >= Math.max(lastFailure + windowMs, blockedUntil)) attempts.delete(key);
-      }
-      sweepAt = time + windowMs;
-    }
-
-    const remaining = (attempts.get(address)?.blockedUntil ?? 0) - time;
-    if (remaining <= 0) return false;
-
-    response.setHeader('Retry-After', Math.ceil(remaining / 1000));
+  function rejectBlocked(response, blockedUntil, time) {
+    if (!blockedUntil || blockedUntil <= time) return false;
+    response.setHeader('Retry-After', Math.ceil((blockedUntil - time) / 1000));
     apiError(response, 429, ['too_many_attempts', 'Muitas tentativas de acesso. Tente novamente mais tarde.']);
     return true;
   }
 
   async function signIn(request, response) {
     const address = request.socket.remoteAddress;
-    if (blocked(response, address, now())) return;
+    let time = now();
+    if (rejectBlocked(response, store.loginBlockedUntil(address, time), time)) return;
     const credentials = await readCredentials(request);
     if (!credentials) return apiError(response, 400, bodyError);
-    if (blocked(response, address, now())) return;
+    time = now();
+    if (rejectBlocked(response, store.loginBlockedUntil(address, time), time)) return;
 
     const salt = await store.verifyCredentials(credentials);
-    const time = now();
-    if (blocked(response, address, time)) return;
-    const token = salt && store.createSession(salt, time);
-    if (!token) {
-      const failures = (attempts.get(address)?.failures ?? []).filter((at) => at > time - windowMs);
-      failures.push(time);
-      attempts.set(address, { failures, lastFailure: time, blockedUntil: failures.length >= maxFailures ? time + windowMs : 0 });
-      return apiError(response, 401, credentialsError);
-    }
-
+    time = now();
+    const { token, blockedUntil } = store.completeLogin(address, salt, time);
+    if (rejectBlocked(response, blockedUntil, time)) return;
+    if (!token) return apiError(response, 401, credentialsError);
     response.writeHead(204, { 'Set-Cookie': sessionCookie(token, sessionSeconds, secure) }).end();
   }
 
