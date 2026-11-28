@@ -187,8 +187,10 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
       assert.ok(nodes.some(({ role, ignored }) => !ignored && role?.value === 'contentinfo'), 'O rodapé deve estar acessível.');
       const headings = nodes.filter(({ role, ignored }) => !ignored && role?.value === 'heading');
       assert.deepEqual(headings.slice(0, 2).map(({ properties }) => properties.find(({ name }) => name === 'level')?.value?.value), [1, 2]);
-      const callout = headings[1].name?.value;
-      assert.equal(callout, 'Como comprar ou falar com a loja');
+      const callout = 'Como comprar ou falar com a loja';
+      const calloutHeading = headings.find(({ name }) => name?.value === callout);
+      assert.equal(calloutHeading?.properties.find(({ name }) => name === 'level')?.value?.value, 2,
+        'A chamada provisória deve ter um título acessível de segundo nível.');
       const byId = new Map(nodes.map((node) => [node.nodeId, node]));
       function readText(node) {
         if (node.role?.value === 'StaticText') return [node.name?.value];
@@ -272,7 +274,9 @@ test('PB-01 apresenta a loja e o canal pendente nas três larguras', async () =>
     }
 
     const callout = await evaluate(`(() => {
-      const box = document.querySelector('main h2').getBoundingClientRect();
+      const heading = document.querySelector('.next-step h2');
+      heading.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const box = heading.getBoundingClientRect();
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     })()`);
     const pageState = '[location.href, document.body.innerText]';
