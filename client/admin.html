@@ -35,11 +35,23 @@
       <section id="admin-panel" aria-labelledby="admin-session-title" hidden>
         <div class="session-bar">
           <h2 id="admin-session-title" tabindex="-1">Sessão ativa</h2>
-          <button id="admin-logout" type="button">Sair</button>
+          <button id="admin-logout" class="secondary-button" type="button">Sair</button>
         </div>
 
-        <form id="product-form" method="post" action="/api/admin/products" aria-labelledby="product-title">
-          <h2 id="product-title">Cadastrar produto próprio</h2>
+        <section id="product-list" aria-labelledby="product-list-title">
+          <div class="list-header">
+            <h2 id="product-list-title" tabindex="-1">Produtos próprios</h2>
+            <button id="new-product" type="button">Cadastrar produto</button>
+          </div>
+          <p class="feedback" id="product-list-status" role="status"></p>
+          <p class="feedback error-feedback" id="product-list-error" role="alert"></p>
+          <button id="retry-products" class="secondary-button retry-button" type="button" hidden>Tentar novamente</button>
+          <p id="empty-products" hidden>Nenhum produto cadastrado.</p>
+          <ul id="product-items" class="product-items" role="list"></ul>
+        </section>
+
+        <form id="product-form" method="post" action="/api/admin/products" aria-labelledby="product-title" hidden>
+          <h2 id="product-title" tabindex="-1">Cadastrar produto próprio</h2>
           <div class="field">
             <label for="product-name">Nome</label>
             <input id="product-name" name="name" aria-errormessage="product-error" required>
@@ -66,7 +78,10 @@
             <label for="product-features">Características (opcional)</label>
             <textarea id="product-features" name="features" rows="3" aria-errormessage="product-error"></textarea>
           </div>
-          <button type="submit">Salvar produto</button>
+          <div class="form-actions">
+            <button type="submit">Salvar produto</button>
+            <button id="cancel-product" class="secondary-button" type="button">Voltar à lista</button>
+          </div>
           <p class="feedback" id="product-status" role="status"></p>
           <p class="feedback error-feedback" id="product-error" role="alert"></p>
         </form>

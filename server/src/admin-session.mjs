@@ -7,6 +7,7 @@ const productsEndpoint = '/api/admin/products';
 const credentialsError = ['invalid_credentials', 'Usuário ou senha inválidos.'];
 const sessionError = ['unauthorized', 'A sessão administrativa não está ativa.'];
 const bodyError = ['invalid_input', 'Informe um usuário e uma senha válidos.'];
+const originError = ['invalid_origin', 'Origem da solicitação inválida.'];
 
 export function apiJson(response, status, payload) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -84,12 +85,6 @@ export function createAdminSessionHandler({ store, origin, secure, now }) {
   }
 
   async function createProduct(request, response, token) {
-    if (!store.hasSession(token, now())) return apiError(response, 401, sessionError);
-    if (request.method !== 'POST') {
-      response.setHeader('Allow', 'POST');
-      return apiError(response, 405, ['method_not_allowed', 'Método não permitido.']);
-    }
-
     const { error, product } = validateProduct(await readJson(request, 64 * 1024, parseProductValue));
     if (error) return apiError(response, 400, error);
     const created = store.createProduct(token, now(), product);
@@ -97,15 +92,42 @@ export function createAdminSessionHandler({ store, origin, secure, now }) {
     return apiJson(response, 201, created);
   }
 
+  async function handleProducts(request, response, token, pathId) {
+    const creating = pathId === undefined && request.method === 'POST';
+    if (creating && !allowedOrigin(request, origin)) return apiError(response, 401, originError);
+    if (!store.hasSession(token, now())) return apiError(response, 401, sessionError);
+    if (!allowedOrigin(request, origin)) return apiError(response, 403, originError);
+    if (creating) return createProduct(request, response, token);
+    if (pathId === undefined && request.method === 'GET') return apiJson(response, 200, store.listOwnProducts());
+    if (pathId !== undefined && request.method === 'PATCH') {
+      const notFound = ['not_found', 'Produto próprio não encontrado.'];
+      let id;
+      try {
+        id = decodeURIComponent(pathId);
+      } catch {
+        return apiError(response, 404, notFound);
+      }
+      const changes = await readJson(request, 64 * 1024, parseProductValue);
+      const result = store.updateProduct(token, now(), id, changes);
+      if (result.unauthorized) return apiError(response, 401, sessionError);
+      if (result.notFound) return apiError(response, 404, notFound);
+      if (result.error) return apiError(response, 400, result.error);
+      return apiJson(response, 200, result.product);
+    }
+    response.setHeader('Allow', pathId === undefined ? 'GET, POST' : 'PATCH');
+    return apiError(response, 405, ['method_not_allowed', 'Método não permitido.']);
+  }
+
   return async function handleAdmin(request, response, path) {
     response.setHeader('Cache-Control', 'no-store');
-    if (path !== endpoint && path !== productsEndpoint) {
-      return apiError(response, 404, ['not_found', 'Recurso não encontrado.']);
+    const productId = /^\/api\/admin\/products\/([^/]+)$/.exec(path)?.[1];
+    if (path === productsEndpoint || productId !== undefined) {
+      return handleProducts(request, response, requestToken(request), productId);
     }
-    if (!allowedOrigin(request, origin)) return apiError(response, 401, ['invalid_origin', 'Origem da solicitação inválida.']);
+    if (path !== endpoint) return apiError(response, 404, ['not_found', 'Recurso não encontrado.']);
+    if (!allowedOrigin(request, origin)) return apiError(response, 401, originError);
 
     const token = requestToken(request);
-    if (path === productsEndpoint) return createProduct(request, response, token);
     switch (request.method) {
       case 'POST':
         return signIn(request, response);

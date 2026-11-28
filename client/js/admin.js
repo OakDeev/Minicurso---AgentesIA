@@ -1,4 +1,5 @@
 const endpoint = '/api/admin/session';
+const productsEndpoint = '/api/admin/products';
 const form = document.querySelector('#admin-login');
 const loginButton = form.querySelector('button');
 const username = document.querySelector('#admin-username');
@@ -10,9 +11,19 @@ const statusMessage = document.querySelector('#admin-status');
 const errorMessage = document.querySelector('#admin-error');
 const connectionError = 'Não foi possível se comunicar com o servidor. Tente novamente.';
 const productForm = document.querySelector('#product-form');
+const productTitle = document.querySelector('#product-title');
 const saveProduct = productForm.querySelector('button[type="submit"]');
+const cancelProduct = document.querySelector('#cancel-product');
 const productStatus = document.querySelector('#product-status');
 const productError = document.querySelector('#product-error');
+const productList = document.querySelector('#product-list');
+const listTitle = document.querySelector('#product-list-title');
+const listStatus = document.querySelector('#product-list-status');
+const listError = document.querySelector('#product-list-error');
+const productItems = document.querySelector('#product-items');
+const emptyProducts = document.querySelector('#empty-products');
+const newProduct = document.querySelector('#new-product');
+const retryProducts = document.querySelector('#retry-products');
 const productFields = {
   invalid_name: productForm.elements.namedItem('name'),
   invalid_description: productForm.elements.namedItem('description'),
@@ -22,10 +33,17 @@ const productFields = {
   invalid_features: productForm.elements.namedItem('features'),
 };
 let busy = false;
+let editing = null;
 
 function showSession(authenticated) {
   form.hidden = authenticated;
   panel.hidden = !authenticated;
+}
+
+function requireSession(message) {
+  showSession(false);
+  errorMessage.textContent = message;
+  username.focus();
 }
 
 async function withFeedback(message, button, operation, status = statusMessage, error = errorMessage) {
@@ -46,6 +64,54 @@ async function withFeedback(message, button, operation, status = statusMessage, 
   }
 }
 
+function renderProducts(products) {
+  const items = products.map((product) => {
+    const item = document.createElement('li');
+    item.className = 'product-item';
+    const summary = document.createElement('div');
+    summary.className = 'product-summary';
+    const name = document.createElement('h3');
+    name.textContent = product.name;
+    const status = document.createElement('p');
+    status.className = 'product-state';
+    status.textContent = product.status === 'ativo' ? 'Ativo' : 'Inativo';
+    summary.append(name, status);
+
+    const actions = document.createElement('div');
+    actions.className = 'product-actions';
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'secondary-button';
+    edit.textContent = 'Editar';
+    edit.setAttribute('aria-label', `Editar ${product.name}`);
+    edit.addEventListener('click', () => openProductForm(product));
+    actions.append(edit);
+    item.append(summary, actions);
+    return item;
+  });
+  productItems.replaceChildren(...items);
+  emptyProducts.hidden = products.length !== 0;
+}
+
+async function loadProducts(button = null) {
+  await withFeedback('Carregando produtos…', button, async () => {
+    try {
+      const response = await fetch(productsEndpoint);
+      if (response.status === 401) {
+        requireSession('Entre novamente para consultar os produtos.');
+        return;
+      }
+      if (!response.ok) throw new Error();
+      renderProducts(await response.json());
+      if (document.activeElement === retryProducts) listTitle.focus();
+      retryProducts.hidden = true;
+    } catch {
+      listError.textContent = 'Não foi possível carregar os produtos. Tente novamente.';
+      retryProducts.hidden = false;
+    }
+  }, listStatus, listError);
+}
+
 async function checkSession() {
   await withFeedback('Verificando sessão…', null, async () => {
     try {
@@ -57,11 +123,12 @@ async function checkSession() {
       throw error;
     }
   });
+  if (!panel.hidden && !productList.hidden) await loadProducts();
 }
 
-form.addEventListener('submit', (event) => {
+form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  void withFeedback('Entrando…', loginButton, async () => {
+  await withFeedback('Entrando…', loginButton, async () => {
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -86,19 +153,65 @@ form.addEventListener('submit', (event) => {
         throw new Error();
     }
   });
+  if (!panel.hidden && !productList.hidden) await loadProducts();
 });
 
 logout.addEventListener('click', () => {
   void withFeedback('Encerrando sessão…', logout, async () => {
     const response = await fetch(endpoint, { method: 'DELETE' });
     if (response.status !== 204 && response.status !== 401) throw new Error();
-    productForm.reset();
-    productStatus.textContent = '';
-    productError.textContent = '';
-    for (const field of Object.values(productFields)) field.removeAttribute('aria-invalid');
+    resetProductForm();
+    productForm.hidden = true;
+    productList.hidden = false;
+    productItems.replaceChildren();
+    emptyProducts.hidden = true;
+    listError.textContent = '';
+    retryProducts.hidden = true;
     showSession(false);
     username.focus();
   });
+});
+
+function resetProductForm() {
+  editing = null;
+  productForm.reset();
+  productStatus.textContent = '';
+  productError.textContent = '';
+  for (const field of Object.values(productFields)) field.removeAttribute('aria-invalid');
+}
+
+function fillProductForm(product) {
+  const { name, description, priceCents, imageUrl, imageAlt, features } = product;
+  const digits = String(priceCents ?? '').padStart(3, '0');
+  productFields.invalid_name.value = name;
+  productFields.invalid_description.value = description;
+  productFields.invalid_price.value = priceCents === null ? '' : `${digits.slice(0, -2)},${digits.slice(-2)}`;
+  productFields.invalid_image_url.value = imageUrl ?? '';
+  productFields.invalid_image_alt.value = imageAlt ?? '';
+  productFields.invalid_features.value = features ?? '';
+}
+
+function openProductForm(product = null) {
+  if (busy) return;
+  resetProductForm();
+  editing = product;
+  if (product) fillProductForm(product);
+  productTitle.textContent = product ? 'Editar produto próprio' : 'Cadastrar produto próprio';
+  cancelProduct.textContent = product ? 'Cancelar edição' : 'Voltar à lista';
+  productList.hidden = true;
+  productForm.hidden = false;
+  productTitle.focus();
+}
+
+newProduct.addEventListener('click', () => openProductForm());
+retryProducts.addEventListener('click', () => { void loadProducts(retryProducts); });
+cancelProduct.addEventListener('click', () => {
+  if (busy) return;
+  resetProductForm();
+  productForm.hidden = true;
+  productList.hidden = false;
+  listTitle.focus();
+  void loadProducts();
 });
 
 function toPriceCents(value) {
@@ -127,21 +240,29 @@ productForm.addEventListener('submit', (event) => {
       return;
     }
 
+    const data = { name, description, priceCents, imageUrl: imageUrl || null, imageAlt: imageAlt || null, features: features || null };
+    const changes = editing ? Object.fromEntries(Object.entries(data).filter(([key, value]) => value !== editing[key])) : data;
+    if (!Object.keys(changes).length) return 'Nenhuma alteração para salvar.';
+
     for (const field of fields) field.readOnly = true;
     try {
-      const response = await fetch('/api/admin/products', {
-        method: 'POST',
+      const url = editing ? `${productsEndpoint}/${encodeURIComponent(editing.id)}` : productsEndpoint;
+      const response = await fetch(url, {
+        method: editing ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, description, priceCents, imageUrl, imageAlt, features }),
+        body: JSON.stringify(changes),
       });
       if (response.status === 201) {
         productForm.reset();
         return 'Produto cadastrado com sucesso.';
       }
-      if (response.status === 401 || response.status === 403) {
-        showSession(false);
-        errorMessage.textContent = 'Entre novamente para salvar o produto. Os dados digitados foram mantidos.';
-        username.focus();
+      if (response.status === 200) {
+        editing = await response.json();
+        fillProductForm(editing);
+        return 'Produto atualizado com sucesso.';
+      }
+      if (response.status === 401) {
+        requireSession('Entre novamente para salvar o produto. Os dados digitados foram mantidos.');
         return;
       }
 

@@ -2,6 +2,8 @@ function text(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+const editableFields = new Set(['name', 'description', 'priceCents', 'imageUrl', 'imageAlt', 'features']);
+
 export function parseProductValue(key, value, { source }) {
   if (key !== 'priceCents' || !Number.isSafeInteger(value) || value < 0) return value;
 
@@ -46,4 +48,12 @@ export function validateProduct(input) {
   return {
     product: { name, description, priceCents, imageUrl: imageUrl || null, imageAlt: imageAlt || null, features: text(input.features) || null },
   };
+}
+
+export function validateProductPatch(input, current) {
+  const fields = input && typeof input === 'object' && !Array.isArray(input) ? Object.keys(input) : [];
+  if (!fields.length || fields.some((field) => !editableFields.has(field))) {
+    return { error: ['invalid_product', 'Informe pelo menos um campo editável do produto.'] };
+  }
+  return validateProduct({ ...current, ...input });
 }

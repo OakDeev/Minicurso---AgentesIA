@@ -4,6 +4,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { validateProductPatch } from './admin-products.mjs';
 
 const deriveHash = promisify(scrypt);
 const dummySalt = randomBytes(16);
@@ -11,6 +12,8 @@ const dummyHash = Buffer.alloc(64);
 const loginWindowMs = 15 * 60 * 1000;
 const maxFailures = 5;
 const clientDirectory = fileURLToPath(new URL('../../client/', import.meta.url));
+const productColumns = `id, name, description, price_cents AS priceCents, image_url AS imageUrl, image_alt AS imageAlt,
+  features, origin, status, created_at AS createdAt, updated_at AS updatedAt`;
 export const sessionSeconds = 8 * 60 * 60;
 export const defaultDatabasePath = fileURLToPath(new URL('../data/loja.sqlite', import.meta.url));
 
@@ -103,8 +106,16 @@ export function openAdminStore(path = defaultDatabasePath) {
     INSERT INTO products (id, name, description, price_cents, image_url, image_alt, features, origin, status, created_at, updated_at)
     SELECT ?, ?, ?, ?, ?, ?, ?, 'proprio', 'ativo', ?, ?
     WHERE EXISTS (${activeSession})
-    RETURNING id, name, description, price_cents AS priceCents, image_url AS imageUrl, image_alt AS imageAlt,
-      features, origin, status, created_at AS createdAt, updated_at AS updatedAt
+    RETURNING ${productColumns}
+  `);
+  const findProduct = db.prepare(`SELECT ${productColumns} FROM products WHERE id = ? AND origin = 'proprio'`);
+  const ownProducts = db.prepare(`
+    SELECT ${productColumns} FROM products WHERE origin = 'proprio' ORDER BY created_at DESC, rowid DESC
+  `);
+  const editProduct = db.prepare(`
+    UPDATE products SET name = ?, description = ?, price_cents = ?, image_url = ?, image_alt = ?, features = ?, updated_at = ?
+    WHERE id = ? AND origin = 'proprio'
+    RETURNING ${productColumns}
   `);
   const deleteSession = db.prepare('DELETE FROM admin_sessions WHERE token_hash = ? AND expires_at > ?');
   const loginFailures = db.prepare(`
@@ -183,6 +194,24 @@ export function openAdminStore(path = defaultDatabasePath) {
       return insertProduct.get(
         randomUUID(), name, description, priceCents, imageUrl, imageAlt, features, timestamp, timestamp, tokenHash(token), now,
       );
+    },
+
+    listOwnProducts() {
+      return ownProducts.all();
+    },
+
+    updateProduct(token, now, id, changes) {
+      return transaction(() => {
+        if (!findSession.get(tokenHash(token), now)) return { unauthorized: true };
+        const current = findProduct.get(id);
+        if (!current) return { notFound: true };
+
+        const { error, product } = validateProductPatch(changes, current);
+        if (error) return { error };
+        const { name, description, priceCents, imageUrl, imageAlt, features } = product;
+        const timestamp = new Date(Math.max(now, Date.parse(current.updatedAt) + 1)).toISOString();
+        return { product: editProduct.get(name, description, priceCents, imageUrl, imageAlt, features, timestamp, id) };
+      });
     },
 
     close() {
