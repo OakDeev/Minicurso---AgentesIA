@@ -64,7 +64,9 @@ async function fixture(t) {
 async function expectError(response, status, code) {
   assert.equal(response.status, status);
   assert.equal(response.headers.get('cache-control'), 'no-store');
-  const { error } = await response.json();
+  const payload = await response.json();
+  assert.deepEqual(Object.keys(payload), ['error']);
+  const { error } = payload;
   assert.deepEqual(Object.keys(error).sort(), ['code', 'message']);
   assert.equal(error.code, code);
   assert.ok(error.message.trim());
@@ -126,7 +128,9 @@ test('PB-10 abre detalhes atualizados e permite navegar e rolar o modal nas trê
   await page('Network.setBlockedURLs', { urls: ['*://fonts.googleapis.com/*'] });
 
   async function evaluate(expression) {
-    const { result, exceptionDetails } = await page('Runtime.evaluate', { expression, returnByValue: true });
+    const { result, exceptionDetails } = await page('Runtime.evaluate', {
+      expression, returnByValue: true, awaitPromise: true,
+    });
     assert.ok(!exceptionDetails, exceptionDetails?.exception?.description ?? exceptionDetails?.text);
     return result.value;
   }
@@ -148,11 +152,29 @@ test('PB-10 abre detalhes atualizados e permite navegar e rolar o modal nas trê
     }
   }
 
+  async function click(expression) {
+    const point = await evaluate(`(() => {
+      const element = ${expression};
+      element.scrollIntoView({ behavior: 'instant', block: 'center' });
+      const { left, top, width, height } = element.getBoundingClientRect();
+      return { x: left + width / 2, y: top + height / 2 };
+    })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await page('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+    }
+  }
+
   const dialog = 'document.querySelector("dialog[open]")';
   const controls = '[...document.querySelectorAll("#lista-produtos li button")]';
   const status = () => evaluate(`${dialog}?.querySelector('[role="status"]').textContent`);
   const focusCard = (index) => evaluate(`${controls}[${index}].focus()`);
   const focusIs = (expression) => evaluate(`document.activeElement === ${expression}`);
+  const hasVisibleFocus = () => evaluate(`(() => {
+    const active = document.activeElement;
+    const style = getComputedStyle(active);
+    return active.matches(':focus-visible') && style.outlineStyle !== 'none'
+      && parseFloat(style.outlineWidth) >= 2 && style.outlineColor !== 'rgba(0, 0, 0, 0)';
+  })()`);
   const closeButton = `${dialog}?.querySelector('button')`;
   const retryButton = `${dialog}?.querySelectorAll('button')[1]`;
   const content = () => evaluate(`(() => {
@@ -173,6 +195,8 @@ test('PB-10 abre detalhes atualizados e permite navegar e rolar o modal nas trê
     const url = `${app.base}/#produtos`;
     assert.equal((await page('Page.navigate', { url })).errorText, undefined);
     await until(async () => await evaluate(`${controls}.length`) === 2, 'Cada cartão oferece Ver detalhes.');
+    const currentName = width === 375 ? 'Caneca atualizada' : detailed.name;
+    app.database.prepare('UPDATE products SET name = ? WHERE id = ?').run(currentName, detailed.id);
     let release;
     intercept = (request, response) => { release = () => handleRequest(request, response); };
     await focusCard(0);
@@ -187,12 +211,15 @@ test('PB-10 abre detalhes atualizados e permite navegar e rolar o modal nas trê
     for (const [role, label] of [['dialog', 'Detalhes do produto'], ['button', 'Fechar'], ['StaticText', loading]]) {
       assert.ok(nodes.some(({ ignored, role: nodeRole, name }) => !ignored && nodeRole?.value === role && name?.value === label));
     }
-    assert.equal(await evaluate(`${closeButton}.matches(':focus-visible') && parseFloat(getComputedStyle(${closeButton}).outlineWidth) > 0`), true);
+    const liveStatus = nodes.find(({ ignored, role, childIds }) => !ignored && role?.value === 'status'
+      && nodes.some(({ nodeId, name }) => childIds?.includes(nodeId) && name?.value === loading));
+    assert.ok(liveStatus?.properties.some(({ name, value }) => name === 'live' && value.value === 'polite'));
+    assert.equal(await hasVisibleFocus(), true);
     await press('Tab', 9);
     assert.equal(await focusIs(closeButton), true);
     intercept = undefined;
     await release();
-    await until(async () => (await content())?.name === detailed.name, 'A janela deve renderizar o produto consultado.');
+    await until(async () => (await content())?.name === currentName, 'A janela deve renderizar o produto atualizado.');
     const rendered = await content();
     assert.ok(rendered.paragraphs.includes('Produto próprio'));
     assert.ok(rendered.paragraphs.includes(detailed.description));
@@ -203,6 +230,7 @@ test('PB-10 abre detalhes atualizados e permite navegar e rolar o modal nas trê
     await until(() => evaluate(`${dialog}.querySelector('img').naturalWidth > 0`), 'A imagem deve carregar.');
     await press('Tab', 9);
     assert.equal(await evaluate(`${dialog}.contains(document.activeElement) && document.activeElement !== ${closeButton}`), true);
+    assert.equal(await hasVisibleFocus(), true);
     assert.equal(await evaluate(`(() => {
       const dialog = ${dialog};
       const scroller = document.activeElement;
@@ -227,21 +255,30 @@ test('PB-10 abre detalhes atualizados e permite navegar e rolar o modal nas trê
 
   assert.equal(await evaluate(`${controls}[0].textContent`), 'Ver detalhes');
   app.setStatus(detailed.id, 'inativo');
-  await evaluate(`${controls}[0].click()`);
+  await click(`${controls}[0]`);
   await until(async () => await status() === unavailable, 'O produto desativado deve aparecer como indisponível.');
   assert.equal(await content(), null);
   assert.equal(await evaluate(`${retryButton}.checkVisibility()`), false);
-  await evaluate(`${closeButton}.click()`);
+  await click(closeButton);
   assert.equal(await focusIs(`${controls}[0]`), true);
   app.setStatus(detailed.id, 'ativo');
+
+  intercept = (_request, response) => response.destroy();
+  await evaluate(`${controls}[1].click()`);
+  await until(async () => await status() === failure, 'A falha de rede deve oferecer uma nova tentativa.');
+  assert.equal(await evaluate(`${retryButton}.checkVisibility()`), true);
+  await evaluate(`${closeButton}.click()`);
 
   intercept = (_request, response) => response.writeHead(503).end();
   await evaluate(`${controls}[1].click()`);
   await until(async () => await status() === failure, 'A falha deve oferecer uma nova tentativa.');
   assert.equal(await evaluate(`${retryButton}.textContent`), 'Tentar novamente');
   assert.equal(await evaluate(`${retryButton}.checkVisibility()`), true);
+  const { nodes: errorNodes } = await page('Accessibility.getFullAXTree');
+  assert.ok(errorNodes.some(({ ignored, role, name }) => !ignored && role?.value === 'button' && name?.value === 'Tentar novamente'));
   await press('Tab', 9);
   assert.equal(await focusIs(retryButton), true);
+  assert.equal(await hasVisibleFocus(), true);
   intercept = undefined;
   const beforeRetry = requests.length;
   await press('Enter', 13);
@@ -257,18 +294,32 @@ test('PB-10 abre detalhes atualizados e permite navegar e rolar o modal nas trê
   await evaluate(`(() => {
     const fetchReal = window.fetch;
     window.fetch = (url, options) => url === '${path}/${detailed.id}'
-      ? new Promise(resolve => { window.releaseOldDetail = () => fetchReal(url).then(resolve); })
+      ? new Promise((resolve, reject) => {
+        window.releaseOldDetail = async (fails) => {
+          if (fails) reject(new TypeError('Falha de rede simulada.'));
+          else {
+            const response = await fetchReal(url);
+            resolve(new Response(await response.text(), { status: response.status }));
+          }
+          await new Promise(done => setTimeout(done, 0));
+        };
+      })
       : fetchReal(url, options);
   })()`);
-  await evaluate(`${controls}[0].click()`);
-  assert.equal(await status(), loading);
-  await press('Escape', 27);
-  assert.equal(await focusIs(`${controls}[0]`), true);
-  await evaluate(`${controls}[1].click()`);
-  await until(async () => (await content())?.name === simple.name, 'O segundo item deve ser apresentado.');
-  const beforeLateResponse = await content();
-  await evaluate('window.releaseOldDetail()');
-  await until(() => requests.at(-1) === `${path}/${detailed.id}`, 'A resposta atrasada foi liberada.');
-  await delay(100);
-  assert.deepEqual(await content(), beforeLateResponse);
+  for (const fails of [false, true]) {
+    await evaluate(`${controls}[0].click()`);
+    assert.equal(await status(), loading);
+    assert.equal(await content(), null);
+    await press('Escape', 27);
+    assert.equal(await focusIs(`${controls}[0]`), true);
+    await evaluate(`${controls}[1].click()`);
+    await until(async () => (await content())?.name === simple.name, 'O segundo item deve ser apresentado.');
+    const beforeLateResponse = await content();
+    await evaluate(`window.releaseOldDetail(${fails})`);
+    assert.equal(requests.at(-1), `${path}/${fails ? simple.id : detailed.id}`);
+    assert.deepEqual(await content(), beforeLateResponse);
+    assert.equal(await status(), '');
+    assert.equal(await evaluate(`${retryButton}.checkVisibility()`), false);
+    await evaluate(`${closeButton}.click()`);
+  }
 });
